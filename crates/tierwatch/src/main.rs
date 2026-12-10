@@ -1,11 +1,13 @@
 //! `tierwatch` command-line tool.
 //!
-//! Milestone M0 only sets up the command surface. Each subcommand reports
-//! which milestone will build it, so the tool already runs end to end in CI.
-//! Argument parsing is hand-written for now; a crate such as clap can replace
-//! it once the subcommands take real options (milestone M1).
+//! Each subcommand is one step of the pipeline and reads and writes plain
+//! files. Steps that later milestones build report which milestone that is.
+
+mod targets;
 
 use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
 
 /// Exit code for wrong usage, following the BSD `sysexits.h` convention
 /// that many CLIs use (`EX_USAGE`).
@@ -14,165 +16,142 @@ const EXIT_USAGE: u8 = 64;
 /// Exit code for a subcommand that exists in the plan but is not built yet.
 const EXIT_NOT_BUILT: u8 = 2;
 
-const USAGE: &str = "\
-tierwatch: track which Rust targets work and which crates still build on older compilers
+/// Track which Rust targets work and which crates still build on older compilers
+#[derive(Debug, Parser)]
+#[command(name = "tierwatch", version)]
+struct Cli {
+    #[command(subcommand)]
+    step: Step,
+}
 
-Usage: tierwatch <COMMAND>
-
-Commands:
-  targets   Write targets.json from rustc's target metadata
-  probe     Run one cargo check of one crate for one target and toolchain
-  merge     Combine per-job result files into one dated results file
-  site      Render the static site from the results
-  help      Print this message
-
-Options:
-  -h, --help     Print this message
-  -V, --version  Print the version
-";
-
-/// The planned pipeline steps. Each one reads and writes plain files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The pipeline steps.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 enum Step {
-    Targets,
+    /// Write targets.json from rustc's target metadata
+    Targets(targets::TargetsArgs),
+    /// Run one cargo check of one crate for one target and toolchain
     Probe,
+    /// Combine per-job result files into one dated results file
     Merge,
+    /// Render the static site from the results
     Site,
 }
 
-impl Step {
-    /// The milestone in the plan that builds this step.
-    fn milestone(self) -> &'static str {
-        match self {
-            Step::Targets => "M1 (target catalog)",
-            Step::Probe => "M2 (one build check)",
-            Step::Merge => "M3 (the matrix)",
-            Step::Site => "M4 (the site)",
-        }
+/// Prints a parse error, or the help or version text that clap also
+/// delivers as an error, and picks the exit code.
+fn report_parse_error(error: &clap::Error) -> ExitCode {
+    // If the terminal itself is gone there is nowhere left to report that.
+    let _ = error.print();
+    // clap sends real errors to stderr and `--help`/`--version` to stdout.
+    if error.use_stderr() {
+        ExitCode::from(EXIT_USAGE)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
-/// What the user asked for on the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Command {
-    Help,
-    Version,
-    Run(Step),
+fn not_built(milestone: &str) -> ExitCode {
+    eprintln!("tierwatch: this step is not built yet; it arrives in milestone {milestone}");
+    ExitCode::from(EXIT_NOT_BUILT)
 }
 
-/// Why the command line could not be understood.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum UsageError {
-    MissingCommand,
-    UnknownCommand(String),
-}
-
-impl std::fmt::Display for UsageError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            UsageError::MissingCommand => write!(f, "no command given"),
-            UsageError::UnknownCommand(name) => write!(f, "unknown command `{name}`"),
+fn finish(result: anyhow::Result<String>) -> ExitCode {
+    match result {
+        Ok(summary) => {
+            println!("{summary}");
+            ExitCode::SUCCESS
         }
-    }
-}
-
-/// Turns the arguments after the program name into a [`Command`].
-///
-/// Only the first argument is read for now; later milestones add options.
-/// Taking an iterator rather than reading `std::env::args()` directly keeps
-/// this function pure, so the tests can call it with plain strings.
-fn parse_command<I, S>(args: I) -> Result<Command, UsageError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let mut args = args.into_iter();
-    let Some(first) = args.next() else {
-        return Err(UsageError::MissingCommand);
-    };
-    match first.as_ref() {
-        "help" | "-h" | "--help" => Ok(Command::Help),
-        "-V" | "--version" => Ok(Command::Version),
-        "targets" => Ok(Command::Run(Step::Targets)),
-        "probe" => Ok(Command::Run(Step::Probe)),
-        "merge" => Ok(Command::Run(Step::Merge)),
-        "site" => Ok(Command::Run(Step::Site)),
-        other => Err(UsageError::UnknownCommand(other.to_owned())),
+        Err(error) => {
+            // `{:#}` prints anyhow's whole chain of context on one line.
+            eprintln!("tierwatch: error: {error:#}");
+            ExitCode::FAILURE
+        }
     }
 }
 
 fn main() -> ExitCode {
-    // `skip(1)` drops the program name, which is always the first argument.
-    match parse_command(std::env::args().skip(1)) {
-        Ok(Command::Help) => {
-            print!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        Ok(Command::Version) => {
-            // `env!` reads a variable at compile time; Cargo sets this one
-            // from the `version` field in Cargo.toml.
-            println!("tierwatch {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
-        Ok(Command::Run(step)) => {
-            eprintln!(
-                "tierwatch: this step is not built yet; it arrives in milestone {}",
-                step.milestone()
-            );
-            ExitCode::from(EXIT_NOT_BUILT)
-        }
-        Err(error) => {
-            eprintln!("tierwatch: {error}\n\n{USAGE}");
-            ExitCode::from(EXIT_USAGE)
-        }
+    match Cli::try_parse() {
+        Err(error) => report_parse_error(&error),
+        Ok(cli) => match cli.step {
+            Step::Targets(args) => finish(targets::run(&args)),
+            Step::Probe => not_built("M2 (one build check)"),
+            Step::Merge => not_built("M3 (the matrix)"),
+            Step::Site => not_built("M4 (the site)"),
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use clap::CommandFactory;
+
     use super::*;
 
-    #[test]
-    fn every_step_parses() {
-        let cases = [
-            ("targets", Step::Targets),
-            ("probe", Step::Probe),
-            ("merge", Step::Merge),
-            ("site", Step::Site),
-        ];
-        for (arg, step) in cases {
-            assert_eq!(parse_command([arg]), Ok(Command::Run(step)));
-        }
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("tierwatch").chain(args.iter().copied()))
     }
 
     #[test]
-    fn help_and_version_flags_parse() {
-        for arg in ["help", "-h", "--help"] {
-            assert_eq!(parse_command([arg]), Ok(Command::Help));
-        }
-        for arg in ["-V", "--version"] {
-            assert_eq!(parse_command([arg]), Ok(Command::Version));
-        }
+    fn command_definition_is_consistent() {
+        // clap's own checks for clashing names, flags and defaults.
+        Cli::command().debug_assert();
     }
 
     #[test]
-    fn empty_command_line_is_an_error() {
-        let no_args: [&str; 0] = [];
-        assert_eq!(parse_command(no_args), Err(UsageError::MissingCommand));
-    }
-
-    #[test]
-    fn unknown_command_is_an_error() {
+    fn targets_uses_default_paths() {
+        let cli = parse(&["targets"]).unwrap();
         assert_eq!(
-            parse_command(["build"]),
-            Err(UsageError::UnknownCommand("build".into()))
+            cli.step,
+            Step::Targets(targets::TargetsArgs {
+                config: PathBuf::from("config"),
+                out: PathBuf::from("targets.json"),
+                from: None,
+            })
         );
     }
 
     #[test]
-    fn usage_lists_every_step() {
-        for name in ["targets", "probe", "merge", "site"] {
-            assert!(USAGE.contains(name), "usage text is missing `{name}`");
+    fn targets_accepts_its_options() {
+        let cli = parse(&[
+            "targets", "--config", "cfg", "--out", "out.json", "--from", "saved",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.step,
+            Step::Targets(targets::TargetsArgs {
+                config: PathBuf::from("cfg"),
+                out: PathBuf::from("out.json"),
+                from: Some(PathBuf::from("saved")),
+            })
+        );
+    }
+
+    #[test]
+    fn later_steps_parse() {
+        for (name, step) in [
+            ("probe", Step::Probe),
+            ("merge", Step::Merge),
+            ("site", Step::Site),
+        ] {
+            assert_eq!(parse(&[name]).unwrap().step, step);
+        }
+    }
+
+    #[test]
+    fn help_and_version_are_not_usage_errors() {
+        for args in [&["--help"][..], &["-h"], &["help"], &["--version"], &["-V"]] {
+            let error = parse(args).unwrap_err();
+            assert!(!error.use_stderr(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn missing_or_unknown_commands_are_usage_errors() {
+        for args in [&[][..], &["build"], &["targets", "--bogus"]] {
+            let error = parse(args).unwrap_err();
+            assert!(error.use_stderr(), "{args:?}");
         }
     }
 }

@@ -13,9 +13,8 @@ Cargo's Rust-version-aware resolver (`incompatible-rust-versions = "fallback"`).
 difference shows whether an old-compiler build failure can be fixed by configuration
 alone, or whether you really have to downgrade.
 
-> **Status: early development (milestone M0).** The workspace, core data types, tests and
-> CI are in place. The commands below exist but do not collect data yet. See
-> [Roadmap](#roadmap).
+> **Status: early development (milestone M1).** `tierwatch targets` builds the target
+> catalog. The other commands exist but do not collect data yet. See [Roadmap](#roadmap).
 
 ## Why
 
@@ -64,6 +63,40 @@ them on your machine with the same command CI uses.
 | 3 | `tierwatch merge` | Combines per-job results into one dated results file |
 | 4 | `tierwatch site` | Renders the static site |
 
+### The target catalog
+
+`tierwatch targets` reads two things from rustc itself, so nothing is scraped:
+
+- every target's tier, `std` and host-tools status from one pinned nightly
+  (`rustc -Z unstable-options --print all-target-specs-json`), and
+- which targets each stable toolchain knows (`rustc --print target-list`).
+
+It writes `targets.json` with every target that either source knows, sorted by triple.
+A target that was renamed stays under its old name with the toolchains that knew it: the
+QNX 8.0 targets were `aarch64-unknown-nto-qnx800` up to Rust 1.96 and are
+`aarch64-unknown-qnx` from 1.100 on. One entry looks like this:
+
+```json
+{
+  "triple": "thumbv7em-none-eabihf",
+  "tier": 2,
+  "std": false,
+  "host_tools": false,
+  "description": "Bare ARMv7E-M, hardfloat",
+  "standard_library_support": { "default": ["core"], "supported": ["core"] },
+  "in_pinned_nightly": true,
+  "known_by": ["1.100", "1.96", "1.92", "1.88"],
+  "tracked": "build"
+}
+```
+
+A `null` field means rustc gave no value. `tracked` is `build` for targets that get crate
+build checks, `metadata-only` for targets shown for their metadata, and `null` for the rest.
+The toolchains and tracked targets live in `config/toolchains.toml` and
+`config/targets.toml`.
+
+### Build check results
+
 Every build check result is a JSON object like this one:
 
 ```json
@@ -91,16 +124,19 @@ the CI runner.
 ```text
 tierwatch/
 ├── Cargo.toml              # workspace
+├── config/
+│   ├── toolchains.toml     # pinned nightly and the stable toolchains
+│   └── targets.toml        # targets that get build checks or metadata only
 ├── crates/
 │   ├── tierwatch-core/     # data types and pure logic, no I/O
 │   └── tierwatch/          # command-line tool: processes, HTTP, files
+├── tests/fixtures/         # saved rustc output and the catalog it produces
 └── .github/
     ├── workflows/ci.yml    # fmt, clippy and tests on every pull request
     └── ISSUE_TEMPLATE/     # "wrong result" and "add a target or crate"
 ```
 
-Config files (`config/targets.toml`, `config/toolchains.toml`, `config/crates.toml`), HTML
-templates and test fixtures arrive with the milestones that use them.
+`config/crates.toml` and the HTML templates arrive with the milestones that use them.
 
 ## Building and running
 
@@ -114,12 +150,28 @@ cargo test --workspace
 cargo run -p tierwatch -- --help
 ```
 
+To build the catalog from the saved rustc output in this repository, with no extra
+toolchains:
+
+```sh
+cargo run -p tierwatch -- targets --from tests/fixtures/rustc --out targets.json
+```
+
+To build it live, install the toolchains from `config/toolchains.toml` first:
+
+```sh
+for t in nightly-2026-12-09 1.100 1.96 1.92 1.88; do
+  rustup toolchain install "$t" --profile minimal
+done
+cargo run -p tierwatch -- targets
+```
+
 ## Roadmap
 
 | Milestone | Done when |
 | --- | --- |
-| **M0 Skeleton** (current) | Workspace, licences, README, CI with fmt, clippy and tests green |
-| M1 Target catalog | `tierwatch targets` writes `targets.json` from a pinned nightly, with stable availability per toolchain |
+| M0 Skeleton (done) | Workspace, licences, README, CI with fmt, clippy and tests green |
+| **M1 Target catalog** (done) | `tierwatch targets` writes `targets.json` from a pinned nightly, with stable availability per toolchain |
 | M2 One build check | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
 | M3 The matrix | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
 | M4 The site | GitHub Pages shows a target table and a crate × toolchain grid per target |

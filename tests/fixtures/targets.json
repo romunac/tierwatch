@@ -1,0 +1,402 @@
+{
+  "nightly": "nightly-2026-12-09",
+  "stable_toolchains": [
+    "1.100",
+    "1.96",
+    "1.92",
+    "1.88"
+  ],
+  "targets": [
+    {
+      "triple": "aarch64-unknown-linux-gnu",
+      "tier": 1,
+      "std": true,
+      "host_tools": true,
+      "description": "ARM64 Linux (kernel 4.1, glibc 2.17+)",
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "aarch64-unknown-none",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare ARM64, hardfloat",
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "aarch64-unknown-nto-qnx800",
+      "tier": null,
+      "std": null,
+      "host_tools": null,
+      "description": null,
+      "standard_library_support": null,
+      "in_pinned_nightly": false,
+      "known_by": [
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": null
+    },
+    {
+      "triple": "aarch64-unknown-qnx",
+      "tier": 3,
+      "std": true,
+      "host_tools": false,
+      "description": "ARM64 QNX SDP 8.0+",
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100"
+      ],
+      "tracked": "metadata-only"
+    },
+    {
+      "triple": "aarch64-unknown-uefi",
+      "tier": 2,
+      "std": null,
+      "host_tools": false,
+      "description": "ARM64 UEFI",
+      "standard_library_support": {
+        "default": [],
+        "supported": []
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": null
+    },
+    {
+      "triple": "armv7-unknown-linux-gnueabihf",
+      "tier": 2,
+      "std": true,
+      "host_tools": true,
+      "description": "Armv7-A Linux, hardfloat (kernel 3.2, glibc 2.17)",
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "armv7r-none-eabihf",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare Armv7-R, hardfloat",
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "avr-none",
+      "tier": 3,
+      "std": false,
+      "host_tools": false,
+      "description": null,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc"
+        ],
+        "supported": [
+          "core",
+          "alloc"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": null
+    },
+    {
+      "triple": "riscv32imac-unknown-none-elf",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare RISC-V (RV32IMAC ISA)",
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc"
+        ],
+        "supported": [
+          "core",
+          "alloc"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "riscv32imc-unknown-none-elf",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare RISC-V (RV32IMC ISA)",
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc"
+        ],
+        "supported": [
+          "core",
+          "alloc"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "thumbv6m-none-eabi",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare ARMv6-M",
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "thumbv7em-none-eabihf",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare ARMv7E-M, hardfloat",
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "thumbv7m-none-eabi",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare ARMv7-M",
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "thumbv8m.main-none-eabihf",
+      "tier": 2,
+      "std": false,
+      "host_tools": false,
+      "description": "Bare ARMv8-M Mainline, hardfloat",
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    },
+    {
+      "triple": "x86_64-pc-nto-qnx800",
+      "tier": null,
+      "std": null,
+      "host_tools": null,
+      "description": null,
+      "standard_library_support": null,
+      "in_pinned_nightly": false,
+      "known_by": [
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": null
+    },
+    {
+      "triple": "x86_64-pc-qnx",
+      "tier": 3,
+      "std": true,
+      "host_tools": false,
+      "description": "x86 64-bit QNX SDP 8.0+",
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100"
+      ],
+      "tracked": "metadata-only"
+    },
+    {
+      "triple": "x86_64-unknown-linux-gnu",
+      "tier": 1,
+      "std": true,
+      "host_tools": true,
+      "description": "64-bit Linux (kernel 3.2+, glibc 2.17+)",
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "in_pinned_nightly": true,
+      "known_by": [
+        "1.100",
+        "1.96",
+        "1.92",
+        "1.88"
+      ],
+      "tracked": "build"
+    }
+  ]
+}

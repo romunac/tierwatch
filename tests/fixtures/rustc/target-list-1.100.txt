@@ -1,0 +1,15 @@
+aarch64-unknown-linux-gnu
+aarch64-unknown-none
+aarch64-unknown-qnx
+aarch64-unknown-uefi
+armv7-unknown-linux-gnueabihf
+armv7r-none-eabihf
+avr-none
+riscv32imac-unknown-none-elf
+riscv32imc-unknown-none-elf
+thumbv6m-none-eabi
+thumbv7em-none-eabihf
+thumbv7m-none-eabi
+thumbv8m.main-none-eabihf
+x86_64-pc-qnx
+x86_64-unknown-linux-gnu

@@ -11,6 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod catalog;
+pub mod toolchain;
+
 /// One compilation target, as rustc describes it in its target spec metadata.
 ///
 /// Every field except `triple` is optional because rustc leaves metadata
@@ -27,6 +30,39 @@ pub struct TargetInfo {
     pub host_tools: Option<bool>,
     /// Human-readable description from rustc.
     pub description: Option<String>,
+    /// Which parts of the standard library the target supports.
+    ///
+    /// rustc reports this in its metadata although the published docs for
+    /// the metadata leave it out, so it may change or disappear.
+    pub standard_library_support: Option<LibrarySupport>,
+}
+
+impl TargetInfo {
+    /// A target that rustc gave no metadata for.
+    #[must_use]
+    pub fn unknown(triple: impl Into<String>) -> Self {
+        TargetInfo {
+            triple: triple.into(),
+            tier: None,
+            std: None,
+            host_tools: None,
+            description: None,
+            standard_library_support: None,
+        }
+    }
+}
+
+/// The standard library crates a target supports, such as
+/// `["core", "alloc"]`, as rustc lists them.
+///
+/// The names stay plain strings because the source is unstable: a new name
+/// from rustc must not make the whole catalog fail to parse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibrarySupport {
+    /// Crates available without extra configuration.
+    pub default: Vec<String>,
+    /// Every crate the target can support.
+    pub supported: Vec<String>,
 }
 
 /// How Cargo picks dependency versions for a build check.
@@ -225,6 +261,8 @@ mod tests {
         assert_eq!(info.std, None);
         assert_eq!(info.host_tools, None);
         assert_eq!(info.description, None);
+        assert_eq!(info.standard_library_support, None);
+        assert_eq!(info, TargetInfo::unknown("thumbv6m-none-eabi"));
     }
 
     #[test]

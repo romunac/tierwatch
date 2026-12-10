@@ -1,0 +1,676 @@
+{
+  "aarch64-unknown-linux-gnu": {
+    "arch": "aarch64",
+    "crt-static-respected": true,
+    "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+    "default-uwtable": true,
+    "dynamic-linking": true,
+    "env": "gnu",
+    "features": "+v8a,+outline-atomics",
+    "frame-pointer": "non-leaf",
+    "has-rpath": true,
+    "has-thread-local": true,
+    "link-self-contained": {
+      "components": [
+        "linker"
+      ]
+    },
+    "linker-flavor": "gnu-lld-cc",
+    "llvm-target": "aarch64-unknown-linux-gnu",
+    "max-atomic-width": 128,
+    "metadata": {
+      "description": "ARM64 Linux (kernel 4.1, glibc 2.17+)",
+      "host_tools": true,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "std": true,
+      "tier": 1
+    },
+    "os": "linux",
+    "position-independent-executables": true,
+    "relro-level": "full",
+    "stack-probes": {
+      "kind": "inline"
+    },
+    "static-position-independent-executables": true,
+    "supported-sanitizers": [
+      "address",
+      "leak",
+      "memory",
+      "thread",
+      "hwaddress",
+      "cfi",
+      "memtag",
+      "kcfi",
+      "realtime"
+    ],
+    "supported-split-debuginfo": [
+      "packed",
+      "unpacked",
+      "off"
+    ],
+    "supports-xray": true,
+    "target-family": [
+      "unix"
+    ],
+    "target-mcount": "\u0001_mcount",
+    "target-pointer-width": 64
+  },
+  "aarch64-unknown-none": {
+    "arch": "aarch64",
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+    "default-uwtable": true,
+    "disable-redzone": true,
+    "features": "+v8a,+strict-align,+neon",
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-target": "aarch64-unknown-none",
+    "max-atomic-width": 128,
+    "metadata": {
+      "description": "Bare ARM64, hardfloat",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "pre-link-args": {
+      "gnu": [
+        "--fix-cortex-a53-843419"
+      ],
+      "gnu-lld": [
+        "--fix-cortex-a53-843419"
+      ]
+    },
+    "relocation-model": "static",
+    "stack-probes": {
+      "kind": "inline"
+    },
+    "supported-sanitizers": [
+      "kcfi",
+      "kernel-address",
+      "kernel-hwaddress"
+    ],
+    "supports-xray": true,
+    "target-pointer-width": 64
+  },
+  "aarch64-unknown-qnx": {
+    "arch": "aarch64",
+    "crt-objects-fallback": "false",
+    "crt-static-respected": true,
+    "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+    "default-uwtable": true,
+    "dynamic-linking": true,
+    "features": "+v8a",
+    "has-rpath": true,
+    "linker": "qcc",
+    "linker-flavor": "gnu-cc",
+    "llvm-target": "aarch64-unknown-unknown",
+    "max-atomic-width": 128,
+    "metadata": {
+      "description": "ARM64 QNX SDP 8.0+",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "std": true,
+      "tier": 3
+    },
+    "os": "qnx",
+    "position-independent-executables": true,
+    "pre-link-args": {
+      "gnu-cc": [
+        "-Vgcc_ntoaarch64le_cxx"
+      ],
+      "gnu-lld-cc": [
+        "-Vgcc_ntoaarch64le_cxx"
+      ]
+    },
+    "relro-level": "full",
+    "static-position-independent-executables": true,
+    "target-family": [
+      "unix"
+    ],
+    "target-pointer-width": 64
+  },
+  "aarch64-unknown-uefi": {
+    "abi-return-struct-as-int": true,
+    "arch": "aarch64",
+    "archive-format": "coff",
+    "binary-format": "coff",
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:w-p270:32:32-p271:32:32-p272:64:64-p:64:64-i32:32-i64:64-i128:128-n32:64-S128-Fn32",
+    "debuginfo-kind": "pdb",
+    "disable-redzone": true,
+    "dll-tls-export": false,
+    "emit-debug-gdb-scripts": false,
+    "entry-name": "efi_main",
+    "exe-suffix": ".efi",
+    "features": "+v8a",
+    "is-like-msvc": true,
+    "is-like-windows": true,
+    "linker": "rust-lld",
+    "linker-flavor": "msvc-lld",
+    "linker-is-gnu": false,
+    "lld-flavor": "link",
+    "llvm-target": "aarch64-unknown-uefi",
+    "max-atomic-width": 128,
+    "metadata": {
+      "description": "ARM64 UEFI",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [],
+        "supported": []
+      },
+      "std": null,
+      "tier": 2
+    },
+    "os": "uefi",
+    "panic-strategy": "abort",
+    "pre-link-args": {
+      "msvc": [
+        "/NOLOGO",
+        "/entry:efi_main",
+        "/subsystem:efi_application",
+        "/machine:arm64"
+      ],
+      "msvc-lld": [
+        "/NOLOGO",
+        "/entry:efi_main",
+        "/subsystem:efi_application",
+        "/machine:arm64"
+      ]
+    },
+    "singlethread": true,
+    "split-debuginfo": "packed",
+    "stack-probes": {
+      "kind": "call"
+    },
+    "supported-split-debuginfo": [
+      "packed"
+    ],
+    "target-pointer-width": 64
+  },
+  "armv7-unknown-linux-gnueabihf": {
+    "abi": "eabihf",
+    "arch": "arm",
+    "crt-static-respected": true,
+    "data-layout": "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+    "default-uwtable": true,
+    "dynamic-linking": true,
+    "env": "gnu",
+    "features": "+v7,+db,+dsp,+aclass,+perfmon,+vfp3d16,+thumb2",
+    "has-rpath": true,
+    "has-thread-local": true,
+    "link-self-contained": {
+      "components": [
+        "linker"
+      ]
+    },
+    "linker-flavor": "gnu-lld-cc",
+    "llvm-floatabi": "hard",
+    "llvm-mcount-intrinsic": "llvm.arm.gnu.eabi.mcount",
+    "llvm-target": "arm-unknown-linux-gnueabihf",
+    "max-atomic-width": 64,
+    "metadata": {
+      "description": "Armv7-A Linux, hardfloat (kernel 3.2, glibc 2.17)",
+      "host_tools": true,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "std": true,
+      "tier": 2
+    },
+    "os": "linux",
+    "position-independent-executables": true,
+    "relro-level": "full",
+    "static-position-independent-executables": true,
+    "supported-sanitizers": [
+      "address"
+    ],
+    "supported-split-debuginfo": [
+      "packed",
+      "unpacked",
+      "off"
+    ],
+    "target-family": [
+      "unix"
+    ],
+    "target-mcount": "\u0001__gnu_mcount_nc",
+    "target-pointer-width": 32
+  },
+  "armv7r-none-eabihf": {
+    "abi": "eabihf",
+    "arch": "arm",
+    "c-enum-min-bits": 8,
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+    "emit-debug-gdb-scripts": false,
+    "features": "+vfp3d16",
+    "frame-pointer": "non-leaf",
+    "has-thumb-interworking": true,
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-floatabi": "hard",
+    "llvm-target": "armv7r-none-eabihf",
+    "max-atomic-width": 64,
+    "metadata": {
+      "description": "Bare Armv7-R, hardfloat",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "relocation-model": "static",
+    "target-pointer-width": 32
+  },
+  "avr-none": {
+    "arch": "avr",
+    "atomic-cas": false,
+    "cpu": "avr2",
+    "crt-objects-fallback": "false",
+    "data-layout": "e-P1-p:16:8-i8:8-i16:8-i32:8-i64:8-f32:8-f64:8-n8:16-a:8",
+    "eh-frame-header": false,
+    "exe-suffix": ".elf",
+    "late-link-args": {
+      "gnu-cc": [
+        "-lgcc"
+      ],
+      "gnu-lld-cc": [
+        "-lgcc"
+      ]
+    },
+    "linker": "avr-gcc",
+    "linker-flavor": "gnu-cc",
+    "llvm-target": "avr-unknown-unknown",
+    "max-atomic-width": 16,
+    "metadata": {
+      "description": null,
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc"
+        ],
+        "supported": [
+          "core",
+          "alloc"
+        ]
+      },
+      "std": false,
+      "tier": 3
+    },
+    "need-explicit-cpu": true,
+    "pre-link-args": {
+      "gnu-cc": [],
+      "gnu-lld-cc": []
+    },
+    "relocation-model": "static",
+    "requires-consistent-cpu": true,
+    "target-c-int-width": 16,
+    "target-pointer-width": 16
+  },
+  "riscv32imac-unknown-none-elf": {
+    "arch": "riscv32",
+    "cpu": "generic-rv32",
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p:32:32-i64:64-n32-S128",
+    "eh-frame-header": false,
+    "emit-debug-gdb-scripts": false,
+    "features": "+m,+a,+c,+relax",
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-abiname": "ilp32",
+    "llvm-target": "riscv32",
+    "max-atomic-width": 32,
+    "metadata": {
+      "description": "Bare RISC-V (RV32IMAC ISA)",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc"
+        ],
+        "supported": [
+          "core",
+          "alloc"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "relocation-model": "static",
+    "target-pointer-width": 32
+  },
+  "riscv32imc-unknown-none-elf": {
+    "arch": "riscv32",
+    "atomic-cas": false,
+    "cpu": "generic-rv32",
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p:32:32-i64:64-n32-S128",
+    "eh-frame-header": false,
+    "emit-debug-gdb-scripts": false,
+    "features": "+m,+c,+forced-atomics,+relax",
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-abiname": "ilp32",
+    "llvm-target": "riscv32",
+    "max-atomic-width": 32,
+    "metadata": {
+      "description": "Bare RISC-V (RV32IMC ISA)",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc"
+        ],
+        "supported": [
+          "core",
+          "alloc"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "relocation-model": "static",
+    "target-pointer-width": 32
+  },
+  "thumbv6m-none-eabi": {
+    "abi": "eabi",
+    "arch": "arm",
+    "atomic-cas": false,
+    "c-enum-min-bits": 8,
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+    "emit-debug-gdb-scripts": false,
+    "features": "+strict-align,+atomics-32",
+    "frame-pointer": "non-leaf",
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-floatabi": "soft",
+    "llvm-target": "thumbv6m-none-eabi",
+    "metadata": {
+      "description": "Bare ARMv6-M",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "relocation-model": "static",
+    "target-pointer-width": 32
+  },
+  "thumbv7em-none-eabihf": {
+    "abi": "eabihf",
+    "arch": "arm",
+    "c-enum-min-bits": 8,
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+    "emit-debug-gdb-scripts": false,
+    "features": "+vfp4d16sp",
+    "frame-pointer": "non-leaf",
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-floatabi": "hard",
+    "llvm-target": "thumbv7em-none-eabihf",
+    "max-atomic-width": 32,
+    "metadata": {
+      "description": "Bare ARMv7E-M, hardfloat",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "relocation-model": "static",
+    "target-pointer-width": 32
+  },
+  "thumbv7m-none-eabi": {
+    "abi": "eabi",
+    "arch": "arm",
+    "c-enum-min-bits": 8,
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+    "emit-debug-gdb-scripts": false,
+    "frame-pointer": "non-leaf",
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-floatabi": "soft",
+    "llvm-target": "thumbv7m-none-eabi",
+    "max-atomic-width": 32,
+    "metadata": {
+      "description": "Bare ARMv7-M",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "relocation-model": "static",
+    "target-pointer-width": 32
+  },
+  "thumbv8m.main-none-eabihf": {
+    "abi": "eabihf",
+    "arch": "arm",
+    "c-enum-min-bits": 8,
+    "crt-objects-fallback": "false",
+    "data-layout": "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+    "emit-debug-gdb-scripts": false,
+    "features": "+fp-armv8d16sp",
+    "frame-pointer": "non-leaf",
+    "linker": "rust-lld",
+    "linker-flavor": "gnu-lld",
+    "llvm-floatabi": "hard",
+    "llvm-target": "thumbv8m.main-none-eabihf",
+    "max-atomic-width": 32,
+    "metadata": {
+      "description": "Bare ARMv8-M Mainline, hardfloat",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core"
+        ],
+        "supported": [
+          "core"
+        ]
+      },
+      "std": false,
+      "tier": 2
+    },
+    "panic-strategy": "abort",
+    "relocation-model": "static",
+    "target-pointer-width": 32
+  },
+  "x86_64-pc-qnx": {
+    "arch": "x86_64",
+    "cpu": "x86-64",
+    "crt-objects-fallback": "false",
+    "crt-static-respected": true,
+    "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    "default-uwtable": true,
+    "dynamic-linking": true,
+    "has-rpath": true,
+    "linker": "qcc",
+    "linker-flavor": "gnu-cc",
+    "llvm-target": "x86_64-pc-unknown",
+    "max-atomic-width": 64,
+    "metadata": {
+      "description": "x86 64-bit QNX SDP 8.0+",
+      "host_tools": false,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "std": true,
+      "tier": 3
+    },
+    "os": "qnx",
+    "plt-by-default": false,
+    "position-independent-executables": true,
+    "pre-link-args": {
+      "gnu-cc": [
+        "-Vgcc_ntox86_64_cxx"
+      ],
+      "gnu-lld-cc": [
+        "-Vgcc_ntox86_64_cxx"
+      ]
+    },
+    "relro-level": "full",
+    "static-position-independent-executables": true,
+    "target-family": [
+      "unix"
+    ],
+    "target-pointer-width": 64,
+    "vendor": "pc"
+  },
+  "x86_64-unknown-linux-gnu": {
+    "arch": "x86_64",
+    "cpu": "x86-64",
+    "crt-static-respected": true,
+    "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+    "default-uwtable": true,
+    "dynamic-linking": true,
+    "env": "gnu",
+    "has-rpath": true,
+    "has-thread-local": true,
+    "link-self-contained": {
+      "components": [
+        "linker"
+      ]
+    },
+    "linker-flavor": "gnu-lld-cc",
+    "llvm-target": "x86_64-unknown-linux-gnu",
+    "max-atomic-width": 64,
+    "metadata": {
+      "description": "64-bit Linux (kernel 3.2+, glibc 2.17+)",
+      "host_tools": true,
+      "standard_library_support": {
+        "default": [
+          "core",
+          "alloc",
+          "std"
+        ],
+        "supported": [
+          "core",
+          "alloc",
+          "std"
+        ]
+      },
+      "std": true,
+      "tier": 1
+    },
+    "os": "linux",
+    "plt-by-default": false,
+    "position-independent-executables": true,
+    "pre-link-args": {
+      "gnu-cc": [
+        "-m64"
+      ],
+      "gnu-lld-cc": [
+        "-m64"
+      ]
+    },
+    "relro-level": "full",
+    "stack-probes": {
+      "kind": "inline"
+    },
+    "static-position-independent-executables": true,
+    "supported-sanitizers": [
+      "address",
+      "leak",
+      "memory",
+      "thread",
+      "cfi",
+      "kcfi",
+      "safestack",
+      "dataflow",
+      "realtime"
+    ],
+    "supported-split-debuginfo": [
+      "packed",
+      "unpacked",
+      "off"
+    ],
+    "supports-fentry": true,
+    "supports-xray": true,
+    "target-family": [
+      "unix"
+    ],
+    "target-pointer-width": 64
+  }
+}

@@ -1,0 +1,27 @@
+# Targets that tierwatch follows closely. Every other target still appears in
+# targets.json, with its metadata only.
+
+# Targets that get crate build checks (milestone M3). Each must be tier 1 or 2,
+# because the checks install the prebuilt standard library with rustup.
+build = [
+    # Bare metal
+    "thumbv6m-none-eabi",
+    "thumbv7m-none-eabi",
+    "thumbv7em-none-eabihf",
+    "thumbv8m.main-none-eabihf",
+    "riscv32imc-unknown-none-elf",
+    "riscv32imac-unknown-none-elf",
+    "armv7r-none-eabihf",
+    "aarch64-unknown-none",
+    # Linux
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf",
+]
+
+# Targets shown with their metadata only. The QNX 8.0 targets are tier 3, so
+# rustup ships no standard library to build against.
+metadata_only = [
+    "aarch64-unknown-qnx",
+    "x86_64-pc-qnx",
+]

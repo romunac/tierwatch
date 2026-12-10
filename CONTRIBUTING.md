@@ -49,6 +49,12 @@ The JSON that tierwatch publishes is a public interface. If you change a type in
 `tierwatch-core`, update or add a test that pins the exact JSON, and mention the change
 in the pull request.
 
+## Changing toolchains or tracked targets
+
+`config/toolchains.toml` and `config/targets.toml` drive the catalog. After changing the
+toolchains, refresh the saved rustc output as `tests/fixtures/README.md` describes, so
+the tests keep using real compiler output.
+
 ## Dependencies
 
 Keep the list short. Every dependency must use a permissive licence that is compatible
