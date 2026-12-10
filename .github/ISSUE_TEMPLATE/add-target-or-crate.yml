@@ -1,0 +1,26 @@
+name: Add a target or crate
+description: Ask tierwatch to track another target or crate
+labels: ["coverage"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What should be added?
+      options:
+        - Target
+        - Crate
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Target triple or crate name
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Who relies on it?
+      description: For example the industry, the board or the vendor toolchain that pins a compiler.
+    validations:
+      required: true

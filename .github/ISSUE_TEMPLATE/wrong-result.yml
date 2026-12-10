@@ -1,0 +1,28 @@
+name: Wrong result
+description: A target or crate result on the site looks wrong
+labels: ["wrong result"]
+body:
+  - type: input
+    id: target
+    attributes:
+      label: Target triple
+      placeholder: thumbv7em-none-eabihf
+    validations:
+      required: true
+  - type: input
+    id: crate
+    attributes:
+      label: Crate and version (if the result is about a crate)
+      placeholder: heapless 0.8.0
+  - type: input
+    id: toolchain
+    attributes:
+      label: Toolchain
+      placeholder: "1.78"
+  - type: textarea
+    id: details
+    attributes:
+      label: What tierwatch shows, and what you see instead
+      description: Include the exact command you ran, if you checked it yourself.
+    validations:
+      required: true

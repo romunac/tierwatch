@@ -1,0 +1,11 @@
+[package]
+name = "tierwatch"
+description = "Command-line tool that collects Rust target facts and crate build results for the tierwatch site"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

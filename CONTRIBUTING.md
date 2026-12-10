@@ -1,0 +1,61 @@
+# Contributing to tierwatch
+
+Thanks for helping. tierwatch is young, so small, focused pull requests are the easiest to
+review.
+
+## Reporting a wrong result or asking for coverage
+
+Open an issue with one of the templates:
+
+- **Wrong result:** a target or crate result looks wrong. Include the target triple, the
+  crate and version, the toolchain, and the command you ran if you checked it yourself.
+- **Add a target or crate:** tell us who relies on it, for example a vendor toolchain that
+  pins a compiler.
+
+## Setting up
+
+You need Rust 1.85 or newer. Then:
+
+```sh
+cargo build
+cargo test --workspace
+cargo run -p tierwatch -- --help
+```
+
+## Before you open a pull request
+
+CI runs these three commands, so run them locally first:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+The workspace turns on `clippy::pedantic` and warns on missing docs, and CI treats
+warnings as errors.
+
+## Where code goes
+
+- `crates/tierwatch-core` holds data types and pure functions. No file access, no
+  processes, no network. Anything here should be easy to unit test.
+- `crates/tierwatch` is the command-line tool. It does the I/O and calls into the core.
+
+Split a module into its own crate only when it grows past about 500 lines.
+
+## Changing the JSON format
+
+The JSON that tierwatch publishes is a public interface. If you change a type in
+`tierwatch-core`, update or add a test that pins the exact JSON, and mention the change
+in the pull request.
+
+## Dependencies
+
+Keep the list short. Every dependency must use a permissive licence that is compatible
+with MIT OR Apache-2.0.
+
+## Licence of contributions
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed
+as MIT OR Apache-2.0, without any additional terms or conditions.
