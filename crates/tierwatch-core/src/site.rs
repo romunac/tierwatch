@@ -1,0 +1,1172 @@
+//! The static site: plain HTML pages rendered from one results file and the
+//! target catalog.
+//!
+//! The pages are built with `format!` rather than a template engine: there
+//! are only two kinds of page, and plain Rust keeps the escaping in one
+//! place ([`escape`]) and the build free of extra dependencies. There is no
+//! JavaScript; every page reads the same with scripts off, on a phone and in
+//! a screen reader.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::fmt::Write as _;
+
+use crate::catalog::{CatalogEntry, TargetCatalog, Tracking};
+use crate::matrix::{PinnedCrate, ResultsFile};
+use crate::{Outcome, ProbeResult, ResolveMode};
+
+/// Appends formatted text to a `String`.
+// Writing to a `String` cannot fail, so the `fmt::Result` carries nothing.
+macro_rules! push {
+    ($out:expr, $($arg:tt)*) => {{
+        let _ = write!($out, $($arg)*);
+    }};
+}
+
+/// The style sheet every page links to.
+pub const STYLE_SHEET: &str = include_str!("site.css");
+
+/// File name of the style sheet in the site's root.
+pub const STYLE_SHEET_PATH: &str = "style.css";
+
+/// Directory, relative to the site's root, that holds the raw JSON files.
+pub const DATA_DIR: &str = "data";
+
+/// File name of the target catalog in [`DATA_DIR`].
+pub const CATALOG_FILE: &str = "targets.json";
+
+/// One file of the site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    /// Path relative to the site's root, with `/` between directories.
+    pub path: String,
+    /// The file's contents.
+    pub contents: String,
+}
+
+/// What one crate, target and toolchain cell says, combining both resolve
+/// modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verdict {
+    /// Builds with the newest dependencies and with the MSRV-aware resolver.
+    Builds,
+    /// Fails with the newest dependencies but builds once Cargo picks
+    /// dependency versions that declare support for the toolchain: a
+    /// configuration fix, no downgrade by hand.
+    BuildsWithFallback,
+    /// Builds with the newest dependencies but not with the MSRV-aware
+    /// resolver. Rare: it means an older dependency release is broken.
+    BuildsNewestOnly,
+    /// Fails in both modes.
+    Fails,
+    /// rustup has no standard library for this target on this toolchain.
+    TargetUnavailable,
+    /// A timeout, a runner problem, or a mode with no result left the answer
+    /// open.
+    Inconclusive,
+    /// Neither mode has a result.
+    NotRun,
+}
+
+impl Verdict {
+    /// Every verdict, in the order the legend lists them.
+    pub const ALL: [Verdict; 7] = [
+        Verdict::Builds,
+        Verdict::BuildsWithFallback,
+        Verdict::BuildsNewestOnly,
+        Verdict::Fails,
+        Verdict::TargetUnavailable,
+        Verdict::Inconclusive,
+        Verdict::NotRun,
+    ];
+
+    /// Combines the results of the two resolve modes.
+    #[must_use]
+    pub fn of(latest: Option<&Outcome>, msrv_aware: Option<&Outcome>) -> Self {
+        let unavailable = |o: Option<&Outcome>| matches!(o, Some(Outcome::TargetUnavailable));
+        match (latest, msrv_aware) {
+            (None, None) => Verdict::NotRun,
+            _ if unavailable(latest) || unavailable(msrv_aware) => Verdict::TargetUnavailable,
+            (Some(l), Some(m)) if l.is_pass() && m.is_pass() => Verdict::Builds,
+            (Some(l), Some(m)) if l.blames_crate() && m.is_pass() => Verdict::BuildsWithFallback,
+            (Some(l), Some(m)) if l.is_pass() && m.blames_crate() => Verdict::BuildsNewestOnly,
+            (Some(l), Some(m)) if l.blames_crate() && m.blames_crate() => Verdict::Fails,
+            _ => Verdict::Inconclusive,
+        }
+    }
+
+    /// True when the crate builds in at least one mode.
+    #[must_use]
+    pub fn builds(self) -> bool {
+        matches!(
+            self,
+            Verdict::Builds | Verdict::BuildsWithFallback | Verdict::BuildsNewestOnly
+        )
+    }
+
+    /// True when the cell says something definite about the crate.
+    #[must_use]
+    pub fn is_known(self) -> bool {
+        self.builds() || self == Verdict::Fails
+    }
+
+    /// Short text shown in a cell.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Builds => "Builds",
+            Verdict::BuildsWithFallback => "Builds with MSRV-aware resolver",
+            Verdict::BuildsNewestOnly => "Builds with newest dependencies only",
+            Verdict::Fails => "Fails",
+            Verdict::TargetUnavailable => "No standard library",
+            Verdict::Inconclusive => "Inconclusive",
+            Verdict::NotRun => "Not run",
+        }
+    }
+
+    /// A symbol that repeats the label for sighted readers scanning a grid.
+    /// It is hidden from screen readers, which read the label.
+    #[must_use]
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Verdict::Builds => "✓",
+            Verdict::BuildsWithFallback => "✓*",
+            Verdict::BuildsNewestOnly => "✓†",
+            Verdict::Fails => "✗",
+            Verdict::TargetUnavailable => "–",
+            Verdict::Inconclusive => "?",
+            Verdict::NotRun => "·",
+        }
+    }
+
+    /// One sentence for the legend.
+    #[must_use]
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Verdict::Builds => {
+                "cargo check passes with the newest dependency versions and with the MSRV-aware resolver."
+            }
+            Verdict::BuildsWithFallback => {
+                "Fails with the newest dependency versions, but passes once Cargo picks versions \
+                 that declare support for this compiler (incompatible-rust-versions = \"fallback\"). \
+                 A configuration change fixes it; no manual downgrade is needed."
+            }
+            Verdict::BuildsNewestOnly => {
+                "Passes with the newest dependency versions but fails with the MSRV-aware resolver, \
+                 usually because an older dependency release is broken."
+            }
+            Verdict::Fails => {
+                "Fails with both. You need an older release of the crate, or a newer compiler."
+            }
+            Verdict::TargetUnavailable => {
+                "rustup ships no standard library for this target on this toolchain, so nothing \
+                 can be checked."
+            }
+            Verdict::Inconclusive => {
+                "A check timed out, hit a runner problem, or has no result in one mode. \
+                 It says nothing against the crate."
+            }
+            Verdict::NotRun => "This week's run has no result for this cell.",
+        }
+    }
+
+    /// CSS class of a cell with this verdict.
+    #[must_use]
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Verdict::Builds => "v-builds",
+            Verdict::BuildsWithFallback => "v-fallback",
+            Verdict::BuildsNewestOnly => "v-newest-only",
+            Verdict::Fails => "v-fails",
+            Verdict::TargetUnavailable => "v-unavailable",
+            Verdict::Inconclusive => "v-inconclusive",
+            Verdict::NotRun => "v-not-run",
+        }
+    }
+}
+
+/// The oldest toolchain a crate builds on before the first failure, going
+/// back from the newest.
+///
+/// `verdicts` holds one verdict per toolchain, newest first. Toolchains with
+/// no definite verdict are skipped rather than ending the walk, so a timeout
+/// on one toolchain does not hide a pass on an older one. Returns `None` if
+/// the newest definite verdict is a failure or there is none.
+#[must_use]
+pub fn oldest_passing<'a>(verdicts: &[(&'a str, Verdict)]) -> Option<(&'a str, Verdict)> {
+    let mut oldest = None;
+    for &(toolchain, verdict) in verdicts {
+        if !verdict.is_known() {
+            continue;
+        }
+        if !verdict.builds() {
+            break;
+        }
+        oldest = Some((toolchain, verdict));
+    }
+    oldest
+}
+
+/// A target name that cannot be used as a file name on the site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteError {
+    target: String,
+}
+
+impl fmt::Display for SiteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "target {:?} cannot be a page name; target names may hold only \
+             lowercase letters, digits, '.', '_' and '-'",
+            self.target
+        )
+    }
+}
+
+impl std::error::Error for SiteError {}
+
+/// Escapes text for use in HTML, inside elements and quoted attributes.
+#[must_use]
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Path of a target's page, relative to the site's root.
+///
+/// # Errors
+///
+/// Fails if the triple holds anything but lowercase letters, digits, `.`,
+/// `_` and `-`, or starts with `.`, so it can never leave its directory.
+pub fn target_page_path(triple: &str) -> Result<String, SiteError> {
+    let safe = !triple.is_empty()
+        && !triple.starts_with('.')
+        && triple
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+    if safe {
+        Ok(format!("targets/{triple}.html"))
+    } else {
+        Err(SiteError {
+            target: triple.to_owned(),
+        })
+    }
+}
+
+/// File name of a results file in [`DATA_DIR`].
+#[must_use]
+pub fn results_file_name(results: &ResultsFile) -> String {
+    format!("{}.json", results.date)
+}
+
+/// Results looked up by crate, target, toolchain and mode.
+struct Lookup<'a> {
+    by_key: HashMap<(&'a str, &'a str, &'a str, ResolveMode), &'a ProbeResult>,
+}
+
+impl<'a> Lookup<'a> {
+    fn new(results: &'a ResultsFile) -> Self {
+        let by_key = results
+            .results
+            .iter()
+            .map(|r| {
+                (
+                    (
+                        r.crate_name.as_str(),
+                        r.target.as_str(),
+                        r.toolchain.as_str(),
+                        r.mode,
+                    ),
+                    r,
+                )
+            })
+            .collect();
+        Lookup { by_key }
+    }
+
+    fn get(
+        &self,
+        krate: &str,
+        target: &str,
+        toolchain: &str,
+        mode: ResolveMode,
+    ) -> Option<&'a ProbeResult> {
+        self.by_key.get(&(krate, target, toolchain, mode)).copied()
+    }
+
+    fn verdict(&self, krate: &str, target: &str, toolchain: &str) -> Verdict {
+        let outcome = |mode| self.get(krate, target, toolchain, mode).map(|r| &r.outcome);
+        Verdict::of(
+            outcome(ResolveMode::Latest),
+            outcome(ResolveMode::MsrvAware),
+        )
+    }
+}
+
+/// Renders every page of the site, the style sheet included. The raw JSON
+/// files that the pages link to under [`DATA_DIR`] are the caller's to copy.
+///
+/// # Errors
+///
+/// Fails if a build target's name cannot be a file name.
+pub fn render(results: &ResultsFile, catalog: &TargetCatalog) -> Result<Vec<Page>, SiteError> {
+    let lookup = Lookup::new(results);
+    let entries: HashMap<&str, &CatalogEntry> = catalog
+        .targets
+        .iter()
+        .map(|e| (e.info.triple.as_str(), e))
+        .collect();
+
+    let mut pages = vec![
+        Page {
+            path: "index.html".to_owned(),
+            contents: render_index(results, catalog, &entries, &lookup)?,
+        },
+        Page {
+            path: STYLE_SHEET_PATH.to_owned(),
+            contents: STYLE_SHEET.to_owned(),
+        },
+    ];
+    for triple in &results.targets {
+        pages.push(Page {
+            path: target_page_path(triple)?,
+            contents: render_target(
+                results,
+                triple,
+                entries.get(triple.as_str()).copied(),
+                &lookup,
+            ),
+        });
+    }
+    Ok(pages)
+}
+
+/// Wraps a page body in the shared HTML skeleton. `root` is the relative
+/// path from the page to the site's root, such as `""` or `"../"`.
+fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String {
+    let title = escape(title);
+    let date = escape(&results.date);
+    let results_href = format!("{root}{DATA_DIR}/{}", escape(&results_file_name(results)));
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content="Which Rust targets work, and which popular no_std crates still build on older Rust compilers. Checked every week.">
+<link rel="stylesheet" href="{root}{STYLE_SHEET_PATH}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the results</a>
+<header class="site">
+<p class="name"><a href="{root}index.html">tierwatch</a></p>
+<p class="tagline">Rust target support and old-compiler builds, checked weekly</p>
+</header>
+<main id="main">
+{body}
+</main>
+<footer class="site">
+<p>Results of the weekly run of <time datetime="{date}">{date}</time>. Raw data: <a href="{results_href}">results</a> and <a href="{root}{DATA_DIR}/{CATALOG_FILE}">target catalog</a> (JSON).</p>
+<p>tierwatch is open source under MIT OR Apache-2.0. It runs <code>cargo check</code> only: it does not link, test or run anything.</p>
+</footer>
+</body>
+</html>
+"##
+    )
+}
+
+/// "std", "core + alloc" and so on, from the catalog's metadata.
+fn library_text(entry: Option<&CatalogEntry>) -> String {
+    let Some(entry) = entry else {
+        return "Unknown".to_owned();
+    };
+    match (&entry.info.standard_library_support, entry.info.std) {
+        (Some(support), _) if !support.supported.is_empty() => support.supported.join(" + "),
+        (_, Some(true)) => "std".to_owned(),
+        (_, Some(false)) => "core".to_owned(),
+        _ => "Unknown".to_owned(),
+    }
+}
+
+fn yes_no(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "Yes",
+        Some(false) => "No",
+        None => "Unknown",
+    }
+}
+
+fn tier_text(entry: Option<&CatalogEntry>) -> String {
+    entry
+        .and_then(|e| e.info.tier)
+        .map_or_else(|| "Unknown".to_owned(), |tier| tier.to_string())
+}
+
+/// True when the catalog says the toolchain does not know the target. A
+/// target missing from the catalog is not held against any toolchain.
+fn unknown_to(entry: Option<&CatalogEntry>, toolchain: &str) -> bool {
+    entry.is_some_and(|e| !e.known_by.iter().any(|t| t == toolchain))
+}
+
+fn toolchain_headers(toolchains: &[String]) -> String {
+    let mut out = String::new();
+    for toolchain in toolchains {
+        push!(out, r#"<th scope="col">Rust {}</th>"#, escape(toolchain));
+    }
+    out
+}
+
+/// The summary cell of one build target and toolchain on the index page.
+fn build_summary_cell(
+    results: &ResultsFile,
+    lookup: &Lookup<'_>,
+    entry: Option<&CatalogEntry>,
+    triple: &str,
+    toolchain: &str,
+) -> String {
+    let verdicts: Vec<Verdict> = results
+        .crates
+        .iter()
+        .map(|c| lookup.verdict(&c.name, triple, toolchain))
+        .collect();
+    let total = verdicts.len();
+    let builds = verdicts.iter().filter(|v| v.builds()).count();
+    let known = verdicts.iter().filter(|v| v.is_known()).count();
+    let unavailable = verdicts
+        .iter()
+        .filter(|v| **v == Verdict::TargetUnavailable)
+        .count();
+
+    let (class, text) = if verdicts.iter().all(|v| *v == Verdict::NotRun) {
+        if unknown_to(entry, toolchain) {
+            ("v-unavailable", "Not in this toolchain".to_owned())
+        } else {
+            (
+                Verdict::NotRun.css_class(),
+                Verdict::NotRun.label().to_owned(),
+            )
+        }
+    } else if total > 0 && unavailable == total {
+        (
+            Verdict::TargetUnavailable.css_class(),
+            Verdict::TargetUnavailable.label().to_owned(),
+        )
+    } else {
+        let class = if builds == total {
+            Verdict::Builds.css_class()
+        } else if builds == known {
+            // Every definite answer is a build; the rest are open.
+            Verdict::Inconclusive.css_class()
+        } else {
+            Verdict::BuildsWithFallback.css_class()
+        };
+        let mut text = format!("{builds} of {total} build");
+        if known < total {
+            push!(text, ", {} open", total - known);
+        }
+        (class, text)
+    };
+    format!(r#"<td class="{class}">{}</td>"#, escape(&text))
+}
+
+fn render_index(
+    results: &ResultsFile,
+    catalog: &TargetCatalog,
+    entries: &HashMap<&str, &CatalogEntry>,
+    lookup: &Lookup<'_>,
+) -> Result<String, SiteError> {
+    let mut body = String::new();
+    let checks_done = results.expected_checks - results.missing.len();
+    let passed = results.summary.get("pass").copied().unwrap_or(0);
+    push!(
+        body,
+        "<h1>tierwatch</h1>\n\
+         <p class=\"lead\">Which Rust targets work, and which popular <code>no_std</code> crates \
+         still build on the compiler you pinned. Every week, {crates} crates are checked with \
+         <code>cargo check</code> on {targets} targets and {toolchains} stable toolchains.</p>\n\
+         <p>Run of <time datetime=\"{date}\">{date}</time>: {checks_done} of {expected} checks \
+         have a result, and {passed} of those pass.",
+        crates = results.crates.len(),
+        targets = results.targets.len(),
+        toolchains = results.toolchains.len(),
+        date = escape(&results.date),
+        expected = results.expected_checks,
+    );
+    if !results.missing.is_empty() {
+        push!(
+            body,
+            " {} checks have no result this week and show as “{}”.",
+            results.missing.len(),
+            Verdict::NotRun.label()
+        );
+    }
+    body.push_str("</p>\n");
+
+    body.push_str(&targets_table(results, catalog, entries, lookup)?);
+    push!(
+        body,
+        "<p class=\"note\">Tier, standard library and host tools come from \
+         <code>{}</code>. “Not in this toolchain” means that compiler’s \
+         <code>rustc --print target-list</code> does not list the target, for example because it \
+         was added or renamed later. See also the official \
+         <a href=\"https://doc.rust-lang.org/rustc/platform-support.html\">platform support</a> page.</p>\n",
+        escape(&catalog.nightly)
+    );
+
+    body.push_str(&legend_html());
+    body.push_str(
+        "<h2 id=\"scope\">Not covered in version 1</h2>\n<ul>\n\
+         <li>Tier 3 targets: they need nightly and <code>-Zbuild-std</code>.</li>\n\
+         <li>Linking, running tests or running code: every check is <code>cargo check</code>.</li>\n\
+         <li>Feature combinations: crates are checked with default features on Linux and \
+         <code>default-features = false</code> on bare-metal targets.</li>\n\
+         <li>Crates tied to one architecture, such as <code>cortex-m</code>, because every crate is \
+         checked on every target.</li>\n</ul>\n",
+    );
+    Ok(layout(
+        "tierwatch: Rust target support and old-compiler builds",
+        "",
+        results,
+        &body,
+    ))
+}
+
+/// The target table: build targets first, in config order, then the
+/// targets shown for their metadata only.
+fn targets_table(
+    results: &ResultsFile,
+    catalog: &TargetCatalog,
+    entries: &HashMap<&str, &CatalogEntry>,
+    lookup: &Lookup<'_>,
+) -> Result<String, SiteError> {
+    let mut body = String::new();
+    let toolchain_count = results.toolchains.len();
+    push!(
+        body,
+        "<h2 id=\"targets\">Targets</h2>\n\
+         <p>Each Rust column counts the {} crates that build on that target with that compiler. \
+         Pick a target to see every crate.</p>\n\
+         <div class=\"table-wrap\" role=\"region\" aria-labelledby=\"targets-caption\" tabindex=\"0\">\n\
+         <table class=\"grid\">\n\
+         <caption id=\"targets-caption\">Tracked targets, their support tier and crate builds per toolchain</caption>\n\
+         <thead><tr><th scope=\"col\">Target</th><th scope=\"col\">Tier</th>\
+         <th scope=\"col\">Standard library</th><th scope=\"col\">Host tools</th>{}</tr></thead>\n<tbody>\n",
+        results.crates.len(),
+        toolchain_headers(&results.toolchains)
+    );
+    for triple in &results.targets {
+        let entry = entries.get(triple.as_str()).copied();
+        let page = target_page_path(triple)?;
+        push!(
+            body,
+            "<tr><th scope=\"row\"><a href=\"{page}\">{name}</a>{description}</th>\
+             <td>{tier}</td><td>{library}</td><td>{host}</td>",
+            name = escape(triple),
+            description = description_html(entry),
+            tier = escape(&tier_text(entry)),
+            library = escape(&library_text(entry)),
+            host = yes_no(entry.and_then(|e| e.info.host_tools)),
+        );
+        for toolchain in &results.toolchains {
+            body.push_str(&build_summary_cell(
+                results, lookup, entry, triple, toolchain,
+            ));
+        }
+        body.push_str("</tr>\n");
+    }
+    let metadata_only: Vec<&CatalogEntry> = catalog
+        .targets
+        .iter()
+        .filter(|e| e.tracked == Some(Tracking::MetadataOnly))
+        .collect();
+    if !metadata_only.is_empty() {
+        push!(
+            body,
+            "<tr><th scope=\"rowgroup\" colspan=\"{}\" class=\"group\">Metadata only: no crate builds, \
+             rustup ships no standard library for these targets</th></tr>\n",
+            4 + toolchain_count
+        );
+        for entry in metadata_only {
+            push!(
+                body,
+                "<tr><th scope=\"row\">{name}{description}</th><td>{tier}</td>\
+                 <td>{library}</td><td>{host}</td>",
+                name = escape(&entry.info.triple),
+                description = description_html(Some(entry)),
+                tier = escape(&tier_text(Some(entry))),
+                library = escape(&library_text(Some(entry))),
+                host = yes_no(entry.info.host_tools),
+            );
+            for toolchain in &results.toolchains {
+                let (class, text) = if unknown_to(Some(entry), toolchain) {
+                    ("v-unavailable", "Not in this toolchain")
+                } else {
+                    ("v-not-run", "Known to rustc")
+                };
+                push!(body, r#"<td class="{class}">{text}</td>"#);
+            }
+            body.push_str("</tr>\n");
+        }
+    }
+    body.push_str("</tbody>\n</table>\n</div>\n");
+    Ok(body)
+}
+
+fn description_html(entry: Option<&CatalogEntry>) -> String {
+    entry
+        .and_then(|e| e.info.description.as_deref())
+        .map(|d| format!(r#"<span class="desc">{}</span>"#, escape(d)))
+        .unwrap_or_default()
+}
+
+fn legend_html() -> String {
+    let mut out = String::from(
+        "<h2 id=\"legend\">How to read the results</h2>\n\
+         <p>Every crate is checked twice on each target and toolchain: once with the newest \
+         versions of its dependencies, and once with Cargo’s Rust-version-aware resolver \
+         (<code>incompatible-rust-versions = \"fallback\"</code>), which prefers dependency \
+         versions that declare support for the compiler. Each cell combines the two:</p>\n<dl class=\"legend\">\n",
+    );
+    for verdict in Verdict::ALL {
+        push!(
+            out,
+            "<dt><span class=\"chip {class}\"><span aria-hidden=\"true\">{symbol}</span> {label}</span></dt>\
+             <dd>{explanation}</dd>\n",
+            class = verdict.css_class(),
+            symbol = verdict.symbol(),
+            label = verdict.label(),
+            explanation = escape(verdict.explanation()),
+        );
+    }
+    out.push_str(
+        "</dl>\n<p>Only “Fails” counts against a crate. The compiler is told to try every crate \
+         even if the crate declares a newer <code>rust-version</code>, so a pass means the code \
+         really compiles; the declared version is shown next to each crate.</p>\n",
+    );
+    out
+}
+
+/// The anchor of a crate and toolchain's failure details on a target page.
+fn detail_id(krate: &str, toolchain: &str) -> String {
+    format!("detail-{krate}-{toolchain}")
+}
+
+fn render_target(
+    results: &ResultsFile,
+    triple: &str,
+    entry: Option<&CatalogEntry>,
+    lookup: &Lookup<'_>,
+) -> String {
+    let name = escape(triple);
+    let mut body = format!(
+        "<p class=\"crumbs\"><a href=\"../index.html#targets\">All targets</a></p>\n<h1>{name}</h1>\n"
+    );
+    if let Some(description) = entry.and_then(|e| e.info.description.as_deref()) {
+        push!(body, "<p class=\"lead\">{}</p>\n", escape(description));
+    }
+    let default_features = results
+        .results
+        .iter()
+        .find(|r| r.target == triple)
+        .map(|r| r.default_features);
+    let known_by = entry.map_or_else(
+        || "Unknown".to_owned(),
+        |e| {
+            if e.known_by.is_empty() {
+                "None of the checked toolchains".to_owned()
+            } else {
+                e.known_by
+                    .iter()
+                    .map(|t| format!("Rust {t}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        },
+    );
+    push!(
+        body,
+        "<dl class=\"facts\">\n<dt>Tier</dt><dd>{tier}</dd>\n\
+         <dt>Standard library</dt><dd>{library}</dd>\n\
+         <dt>Host tools</dt><dd>{host}</dd>\n\
+         <dt>Listed by</dt><dd>{known_by}</dd>\n\
+         <dt>Default features</dt><dd>{features}</dd>\n</dl>\n",
+        tier = escape(&tier_text(entry)),
+        library = escape(&library_text(entry)),
+        host = yes_no(entry.and_then(|e| e.info.host_tools)),
+        known_by = escape(&known_by),
+        features = match default_features {
+            Some(true) => "On",
+            Some(false) => "Off (<code>default-features = false</code>)",
+            None => "Not checked yet",
+        },
+    );
+
+    let columns = 3 + results.toolchains.len() + 1;
+    push!(
+        body,
+        "<h2 id=\"crates\">Crates</h2>\n\
+         <p>Each cell combines both resolve modes; <a href=\"../index.html#legend\">how to read \
+         the results</a>. “Oldest passing” is the oldest checked toolchain the crate builds on, \
+         going back from the newest until the first failure.</p>\n\
+         <div class=\"table-wrap\" role=\"region\" aria-labelledby=\"crates-caption\" tabindex=\"0\">\n\
+         <table class=\"grid\">\n\
+         <caption id=\"crates-caption\">Build results of {count} crates for {name}, by toolchain</caption>\n\
+         <thead><tr><th scope=\"col\">Crate</th><th scope=\"col\">Version</th>\
+         <th scope=\"col\">Declared Rust</th>{headers}<th scope=\"col\">Oldest passing</th></tr></thead>\n",
+        count = results.crates.len(),
+        headers = toolchain_headers(&results.toolchains),
+    );
+
+    let mut details = String::new();
+    let mut group: Option<&str> = None;
+    for krate in &results.crates {
+        if group != Some(krate.group.as_str()) {
+            if group.is_some() {
+                body.push_str("</tbody>\n");
+            }
+            push!(
+                body,
+                "<tbody>\n<tr><th scope=\"rowgroup\" colspan=\"{columns}\" class=\"group\">{}</th></tr>\n",
+                escape(&krate.group)
+            );
+            group = Some(krate.group.as_str());
+        }
+        body.push_str(&crate_row(results, triple, krate, lookup, &mut details));
+    }
+    if group.is_some() {
+        body.push_str("</tbody>\n");
+    }
+    body.push_str("</table>\n</div>\n");
+
+    body.push_str("<h2 id=\"details\">Failures and open checks</h2>\n");
+    if details.is_empty() {
+        body.push_str("<p>None: every checked crate builds in both modes.</p>\n");
+    } else {
+        body.push_str(
+            "<p>The first compiler error, or what stopped the check, for every cell that is not \
+             a plain build.</p>\n<ul class=\"details\">\n",
+        );
+        body.push_str(&details);
+        body.push_str("</ul>\n");
+    }
+    layout(&format!("{triple} | tierwatch"), "../", results, &body)
+}
+
+fn crate_row(
+    results: &ResultsFile,
+    triple: &str,
+    krate: &PinnedCrate,
+    lookup: &Lookup<'_>,
+    details: &mut String,
+) -> String {
+    let name = escape(&krate.name);
+    let version = escape(&krate.version);
+    let mut row = format!(
+        "<tr><th scope=\"row\"><a href=\"https://crates.io/crates/{name}/{version}\">{name}</a></th>\
+         <td>{version}</td><td>{declared}</td>",
+        declared = krate
+            .declared_rust_version
+            .as_deref()
+            .map_or_else(|| "None".to_owned(), escape),
+    );
+
+    let mut verdicts = Vec::with_capacity(results.toolchains.len());
+    for toolchain in &results.toolchains {
+        let verdict = lookup.verdict(&krate.name, triple, toolchain);
+        verdicts.push((toolchain.as_str(), verdict));
+        let chip = format!(
+            "<span aria-hidden=\"true\">{}</span> {}",
+            verdict.symbol(),
+            verdict.label()
+        );
+        let needs_detail = !matches!(
+            verdict,
+            Verdict::Builds | Verdict::NotRun | Verdict::TargetUnavailable
+        );
+        if needs_detail {
+            let id = escape(&detail_id(&krate.name, toolchain));
+            push!(
+                row,
+                r##"<td class="{}"><a href="#{id}">{chip}</a></td>"##,
+                verdict.css_class()
+            );
+            details.push_str(&detail_item(&id, triple, krate, toolchain, lookup));
+        } else {
+            push!(row, r#"<td class="{}">{chip}</td>"#, verdict.css_class());
+        }
+    }
+
+    let oldest = match oldest_passing(&verdicts) {
+        Some((toolchain, Verdict::BuildsWithFallback)) => {
+            format!("Rust {} (MSRV-aware)", escape(toolchain))
+        }
+        Some((toolchain, _)) => format!("Rust {}", escape(toolchain)),
+        None if verdicts.iter().any(|(_, v)| v.is_known()) => "None".to_owned(),
+        None => "Unknown".to_owned(),
+    };
+    push!(row, "<td>{oldest}</td></tr>\n");
+    row
+}
+
+fn detail_item(
+    id: &str,
+    triple: &str,
+    krate: &PinnedCrate,
+    toolchain: &str,
+    lookup: &Lookup<'_>,
+) -> String {
+    let mut item = format!(
+        "<li id=\"{id}\"><p><strong>{} {}</strong> on Rust {}</p>\n<ul>\n",
+        escape(&krate.name),
+        escape(&krate.version),
+        escape(toolchain)
+    );
+    for (mode, label) in [
+        (ResolveMode::Latest, "Newest dependencies"),
+        (ResolveMode::MsrvAware, "MSRV-aware resolver"),
+    ] {
+        let text = match lookup.get(&krate.name, triple, toolchain, mode) {
+            None => "no result".to_owned(),
+            Some(result) => outcome_text(&result.outcome),
+        };
+        push!(item, "<li>{label}: {text}</li>\n");
+    }
+    item.push_str("</ul></li>\n");
+    item
+}
+
+/// One outcome as escaped HTML, with its detail in a code element.
+fn outcome_text(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Pass => "passes".to_owned(),
+        Outcome::CompileError { first_error } => {
+            format!("compile error: <code>{}</code>", escape(first_error))
+        }
+        Outcome::ResolveError { message } => {
+            format!(
+                "no dependency versions fit: <code>{}</code>",
+                escape(message)
+            )
+        }
+        Outcome::TargetUnavailable => "no standard library for this target".to_owned(),
+        Outcome::Timeout { seconds } => format!("stopped after {seconds} seconds"),
+        Outcome::InfraError { message } => {
+            format!("runner problem: <code>{}</code>", escape(message))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::TargetInfo;
+    use crate::matrix::CheckKey;
+
+    fn compile_error() -> Outcome {
+        Outcome::CompileError {
+            first_error: "error[E0658]: use of unstable library feature".into(),
+        }
+    }
+
+    #[test]
+    fn verdicts_combine_both_modes() {
+        let pass = Outcome::Pass;
+        let fail = compile_error();
+        let resolve = Outcome::ResolveError {
+            message: "failed to select a version".into(),
+        };
+        let timeout = Outcome::Timeout { seconds: 600 };
+        let cases = [
+            (Some(&pass), Some(&pass), Verdict::Builds),
+            (Some(&fail), Some(&pass), Verdict::BuildsWithFallback),
+            (Some(&resolve), Some(&pass), Verdict::BuildsWithFallback),
+            (Some(&pass), Some(&fail), Verdict::BuildsNewestOnly),
+            (Some(&fail), Some(&resolve), Verdict::Fails),
+            (
+                Some(&Outcome::TargetUnavailable),
+                Some(&pass),
+                Verdict::TargetUnavailable,
+            ),
+            (
+                None,
+                Some(&Outcome::TargetUnavailable),
+                Verdict::TargetUnavailable,
+            ),
+            (Some(&timeout), Some(&pass), Verdict::Inconclusive),
+            (Some(&fail), Some(&timeout), Verdict::Inconclusive),
+            (Some(&pass), None, Verdict::Inconclusive),
+            (None, None, Verdict::NotRun),
+        ];
+        for (latest, msrv, expected) in cases {
+            assert_eq!(Verdict::of(latest, msrv), expected, "{latest:?} {msrv:?}");
+        }
+    }
+
+    #[test]
+    fn only_build_verdicts_build_and_only_they_and_fails_are_known() {
+        let builds: Vec<Verdict> = Verdict::ALL.into_iter().filter(|v| v.builds()).collect();
+        assert_eq!(
+            builds,
+            [
+                Verdict::Builds,
+                Verdict::BuildsWithFallback,
+                Verdict::BuildsNewestOnly
+            ]
+        );
+        let known: Vec<Verdict> = Verdict::ALL.into_iter().filter(|v| v.is_known()).collect();
+        assert_eq!(known.len(), 4);
+        assert!(known.contains(&Verdict::Fails));
+    }
+
+    #[test]
+    fn verdict_texts_are_distinct() {
+        let labels: std::collections::HashSet<_> = Verdict::ALL.iter().map(|v| v.label()).collect();
+        let symbols: std::collections::HashSet<_> =
+            Verdict::ALL.iter().map(|v| v.symbol()).collect();
+        let classes: std::collections::HashSet<_> =
+            Verdict::ALL.iter().map(|v| v.css_class()).collect();
+        assert_eq!(labels.len(), Verdict::ALL.len());
+        assert_eq!(symbols.len(), Verdict::ALL.len());
+        assert_eq!(classes.len(), Verdict::ALL.len());
+        for verdict in Verdict::ALL {
+            assert!(
+                STYLE_SHEET.contains(&format!(".{}", verdict.css_class())),
+                "{verdict:?} has no style"
+            );
+        }
+    }
+
+    #[test]
+    fn oldest_passing_walks_back_to_the_first_failure() {
+        use Verdict::{Builds, BuildsWithFallback, Fails, Inconclusive, NotRun};
+        let walk = |v: &[Verdict]| {
+            let named: Vec<(&str, Verdict)> = ["1.100", "1.96", "1.92", "1.88"]
+                .into_iter()
+                .zip(v.iter().copied())
+                .collect();
+            oldest_passing(&named).map(|(t, _)| t)
+        };
+        assert_eq!(walk(&[Builds, Builds, Builds, Builds]), Some("1.88"));
+        assert_eq!(walk(&[Builds, Builds, Fails, Builds]), Some("1.96"));
+        assert_eq!(walk(&[Fails, Builds, Builds, Builds]), None);
+        assert_eq!(walk(&[NotRun, Inconclusive, Builds, Fails]), Some("1.92"));
+        assert_eq!(walk(&[NotRun, NotRun, NotRun, NotRun]), None);
+        assert_eq!(
+            oldest_passing(&[("1.100", Builds), ("1.96", BuildsWithFallback)]),
+            Some(("1.96", BuildsWithFallback))
+        );
+    }
+
+    #[test]
+    fn escape_covers_html_specials() {
+        assert_eq!(
+            escape(r#"<a href="x">Tom & 'Jerry'</a>"#),
+            "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt;"
+        );
+        assert_eq!(escape("thumbv7em-none-eabihf"), "thumbv7em-none-eabihf");
+    }
+
+    #[test]
+    fn target_pages_stay_in_their_directory() {
+        assert_eq!(
+            target_page_path("thumbv8m.main-none-eabihf").unwrap(),
+            "targets/thumbv8m.main-none-eabihf.html"
+        );
+        for bad in ["", "../index", ".hidden", "a/b", "Thumb", "x86 64", "a\\b"] {
+            assert!(target_page_path(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    const TARGET: &str = "thumbv6m-none-eabi";
+    const METADATA_ONLY: &str = "aarch64-unknown-qnx";
+
+    fn entry(triple: &str, tracked: Tracking, known_by: &[&str]) -> CatalogEntry {
+        CatalogEntry {
+            info: TargetInfo {
+                triple: triple.into(),
+                tier: Some(2),
+                std: Some(false),
+                host_tools: Some(false),
+                description: Some("Bare ARMv6-M <test>".into()),
+                standard_library_support: None,
+            },
+            in_pinned_nightly: true,
+            known_by: known_by.iter().map(|s| (*s).to_owned()).collect(),
+            tracked: Some(tracked),
+        }
+    }
+
+    fn catalog() -> TargetCatalog {
+        TargetCatalog {
+            nightly: "nightly-2026-12-09".into(),
+            stable_toolchains: vec!["1.100".into(), "1.88".into()],
+            targets: vec![
+                entry(METADATA_ONLY, Tracking::MetadataOnly, &["1.100"]),
+                entry(TARGET, Tracking::Build, &["1.100", "1.88"]),
+            ],
+        }
+    }
+
+    fn probe(krate: &str, toolchain: &str, mode: ResolveMode, outcome: Outcome) -> ProbeResult {
+        ProbeResult {
+            crate_name: krate.into(),
+            crate_version: "1.0.0".into(),
+            declared_rust_version: None,
+            toolchain: toolchain.into(),
+            target: TARGET.into(),
+            mode,
+            default_features: false,
+            outcome,
+            duration_ms: 1,
+            checked_at: "2026-12-11T00:00:00Z".into(),
+        }
+    }
+
+    fn results() -> ResultsFile {
+        let pinned = |name: &str, group: &str| PinnedCrate {
+            name: name.into(),
+            version: "1.0.0".into(),
+            declared_rust_version: Some("1.90".into()),
+            group: group.into(),
+        };
+        // bytes: fails on 1.88 in both modes. fixed: builds only with the
+        // fallback resolver. 1.100 was not run.
+        let results = vec![
+            probe("bytes", "1.88", ResolveMode::Latest, compile_error()),
+            probe("bytes", "1.88", ResolveMode::MsrvAware, compile_error()),
+            probe("fixed", "1.88", ResolveMode::Latest, compile_error()),
+            probe("fixed", "1.88", ResolveMode::MsrvAware, Outcome::Pass),
+        ];
+        let missing = ["bytes", "fixed"]
+            .into_iter()
+            .flat_map(|krate| {
+                ResolveMode::ALL.into_iter().map(move |mode| CheckKey {
+                    crate_name: krate.into(),
+                    toolchain: "1.100".into(),
+                    target: TARGET.into(),
+                    mode,
+                })
+            })
+            .collect();
+        ResultsFile {
+            format: 1,
+            date: "2026-12-11".into(),
+            versions_picked_at: "2026-12-11T16:25:50Z".into(),
+            toolchains: vec!["1.100".into(), "1.88".into()],
+            targets: vec![TARGET.into()],
+            crates: vec![pinned("bytes", "Data"), pinned("fixed", "Numbers & math")],
+            expected_checks: 8,
+            summary: BTreeMap::from([
+                ("compile-error".to_owned(), 3),
+                ("pass".to_owned(), 1),
+                ("missing".to_owned(), 4),
+            ]),
+            missing,
+            results,
+        }
+    }
+
+    fn page<'a>(pages: &'a [Page], path: &str) -> &'a str {
+        &pages
+            .iter()
+            .find(|p| p.path == path)
+            .unwrap_or_else(|| panic!("no page {path}"))
+            .contents
+    }
+
+    #[test]
+    fn site_has_an_index_a_style_sheet_and_a_page_per_build_target() {
+        let pages = render(&results(), &catalog()).unwrap();
+        let paths: Vec<&str> = pages.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["index.html", "style.css", "targets/thumbv6m-none-eabi.html"]
+        );
+        for page in pages.iter().filter(|p| p.path != STYLE_SHEET_PATH) {
+            assert!(
+                page.contents
+                    .starts_with("<!DOCTYPE html>\n<html lang=\"en\">")
+            );
+            assert!(page.contents.ends_with("</html>\n"));
+            assert_eq!(page.contents.matches("<h1>").count(), 1, "{}", page.path);
+            assert!(!page.contents.contains("<test>"), "unescaped text");
+        }
+    }
+
+    #[test]
+    fn index_summarises_each_target_and_toolchain() {
+        let pages = render(&results(), &catalog()).unwrap();
+        let index = page(&pages, "index.html");
+        assert!(
+            index.contains(r#"<a href="targets/thumbv6m-none-eabi.html">thumbv6m-none-eabi</a>"#)
+        );
+        assert!(index.contains("Bare ARMv6-M &lt;test&gt;"));
+        // 1.100 was not run; on 1.88 fixed builds and bytes fails.
+        assert!(
+            index.contains(r#"<td class="v-not-run">Not run</td>"#),
+            "{index}"
+        );
+        assert!(
+            index.contains(r#"<td class="v-fallback">1 of 2 build</td>"#),
+            "{index}"
+        );
+        // The metadata-only target is listed, and 1.88 does not know it.
+        assert!(index.contains(METADATA_ONLY));
+        assert!(index.contains(r#"<td class="v-not-run">Known to rustc</td><td class="v-unavailable">Not in this toolchain</td>"#));
+        assert!(index.contains("4 checks have no result this week"));
+        assert!(index.contains(r#"href="data/2026-12-11.json""#));
+        assert!(index.contains(r#"href="data/targets.json""#));
+        assert!(index.contains(r#"href="style.css""#));
+    }
+
+    #[test]
+    fn target_page_has_a_grouped_crate_grid_and_failure_details() {
+        let pages = render(&results(), &catalog()).unwrap();
+        let target = page(&pages, "targets/thumbv6m-none-eabi.html");
+        assert!(target.contains(r#"href="../style.css""#));
+        assert!(
+            target.contains(
+                r#"<th scope="rowgroup" colspan="6" class="group">Numbers &amp; math</th>"#
+            )
+        );
+        assert_eq!(target.matches("<tbody>").count(), 2);
+        // Cells that are not plain builds link to their details.
+        assert!(target.contains(
+            r##"<td class="v-fails"><a href="#detail-bytes-1.88"><span aria-hidden="true">✗</span> Fails</a></td>"##
+        ));
+        assert!(target.contains(r#"<li id="detail-bytes-1.88">"#));
+        assert!(target.contains(
+            "Newest dependencies: compile error: <code>error[E0658]: use of unstable library feature</code>"
+        ));
+        assert!(target.contains(r#"<li id="detail-fixed-1.88">"#));
+        assert!(target.contains("MSRV-aware resolver: passes"));
+        // Oldest passing: bytes never builds, fixed builds on 1.88 with the
+        // fallback resolver.
+        assert!(target.contains("<td>None</td></tr>"));
+        assert!(target.contains("<td>Rust 1.88 (MSRV-aware)</td></tr>"));
+        assert!(target.contains("Off (<code>default-features = false</code>)"));
+        assert!(target.contains("Rust 1.100, Rust 1.88"));
+    }
+
+    #[test]
+    fn a_bad_target_name_is_refused() {
+        let mut results = results();
+        results.targets = vec!["../evil".into()];
+        let error = render(&results, &catalog()).unwrap_err();
+        assert!(error.to_string().contains("../evil"));
+    }
+}

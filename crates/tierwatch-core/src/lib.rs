@@ -16,6 +16,7 @@ pub mod crate_list;
 pub mod index;
 pub mod matrix;
 pub mod probe;
+pub mod site;
 pub mod timestamp;
 pub mod toolchain;
 

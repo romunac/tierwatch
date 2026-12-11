@@ -1,0 +1,174 @@
+/* tierwatch site. Plain CSS, no build step. Colours meet WCAG AA contrast
+   in light and dark mode, and every coloured cell also carries a word and a
+   symbol, so colour is never the only signal. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --text: #1b1f24;
+  --muted: #57606a;
+  --border: #d0d7de;
+  --surface: #f6f8fa;
+  --link: #0b57b0;
+  --focus: #0b57b0;
+  --builds-bg: #dcf3e2;   --builds-fg: #0d4d1f;
+  --fallback-bg: #fff1c2; --fallback-fg: #5c4200;
+  --newest-bg: #e6e3fa;   --newest-fg: #3b2c87;
+  --fails-bg: #fbe0e0;    --fails-fg: #7f1616;
+  --grey-bg: #eceff2;     --grey-fg: #3d4451;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1215;
+    --text: #e6e9ec;
+    --muted: #a3acb6;
+    --border: #39414a;
+    --surface: #171b20;
+    --link: #79b8ff;
+    --focus: #79b8ff;
+    --builds-bg: #12361f;   --builds-fg: #a6e9b8;
+    --fallback-bg: #3d3209; --fallback-fg: #f5dc8a;
+    --newest-bg: #2a2456;   --newest-fg: #d3ccff;
+    --fails-bg: #4a1717;    --fails-fg: #ffc4c4;
+    --grey-bg: #252b32;     --grey-fg: #c3cad2;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+main, header.site, footer.site {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+a { color: var(--link); }
+a:focus-visible, .table-wrap:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.skip {
+  position: absolute;
+  left: -999px;
+}
+.skip:focus {
+  left: 1rem;
+  top: 1rem;
+  padding: 0.5rem 1rem;
+  background: var(--bg);
+  z-index: 10;
+}
+
+header.site {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1rem;
+  padding-top: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+header.site p { margin: 0; }
+header.site .name { font-weight: 700; font-size: 1.15rem; }
+header.site .name a { color: var(--text); text-decoration: none; }
+header.site .tagline { color: var(--muted); }
+
+h1 { font-size: 1.9rem; line-height: 1.2; margin: 1.5rem 0 0.5rem; overflow-wrap: anywhere; }
+h2 { font-size: 1.35rem; margin: 2rem 0 0.5rem; }
+.lead { font-size: 1.1rem; }
+.note, .crumbs { color: var(--muted); }
+.crumbs { margin: 1rem 0 0; }
+
+/* Wide tables scroll inside their own box; the box can take focus, so it
+   scrolls with the keyboard too. */
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+table.grid {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92rem;
+}
+table.grid caption {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  color: var(--muted);
+}
+table.grid th, table.grid td {
+  padding: 0.4rem 0.6rem;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+table.grid thead th {
+  background: var(--surface);
+  white-space: nowrap;
+}
+table.grid tbody th[scope="row"] {
+  white-space: nowrap;
+  background: var(--bg);
+  position: sticky;
+  left: 0;
+}
+table.grid th.group {
+  background: var(--surface);
+  font-weight: 600;
+}
+table.grid .desc {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: normal;
+  max-width: 22rem;
+}
+table.grid td a { color: inherit; }
+
+.v-builds { background: var(--builds-bg); color: var(--builds-fg); }
+.v-fallback { background: var(--fallback-bg); color: var(--fallback-fg); }
+.v-newest-only { background: var(--newest-bg); color: var(--newest-fg); }
+.v-fails { background: var(--fails-bg); color: var(--fails-fg); font-weight: 600; }
+.v-unavailable, .v-inconclusive, .v-not-run { background: var(--grey-bg); color: var(--grey-fg); }
+
+.legend { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1rem; }
+.legend dt { margin: 0; }
+.legend dd { margin: 0; }
+.chip { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 4px; white-space: nowrap; }
+
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+.facts dt { font-weight: 600; }
+.facts dd { margin: 0; }
+
+ul.details > li { margin-bottom: 0.75rem; }
+ul.details p { margin: 0; }
+
+footer.site {
+  margin-top: 3rem;
+  padding-top: 1rem;
+  padding-bottom: 2rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+@media (max-width: 40rem) {
+  .legend { grid-template-columns: 1fr; }
+  .legend dd { margin-bottom: 0.5rem; }
+}

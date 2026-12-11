@@ -1,12 +1,13 @@
 //! `tierwatch` command-line tool.
 //!
 //! Each subcommand is one step of the pipeline and reads and writes plain
-//! files. Steps that later milestones build report which milestone that is.
+//! files.
 
 mod files;
 mod matrix;
 mod merge;
 mod probe;
+mod site;
 mod targets;
 mod versions;
 
@@ -17,9 +18,6 @@ use clap::{Parser, Subcommand};
 /// Exit code for wrong usage, following the BSD `sysexits.h` convention
 /// that many CLIs use (`EX_USAGE`).
 const EXIT_USAGE: u8 = 64;
-
-/// Exit code for a subcommand that exists in the plan but is not built yet.
-const EXIT_NOT_BUILT: u8 = 2;
 
 /// Track which Rust targets work and which crates still build on older compilers
 #[derive(Debug, Parser)]
@@ -42,8 +40,8 @@ enum Step {
     Matrix(matrix::MatrixArgs),
     /// Combine per-job result files into one dated results file
     Merge(merge::MergeArgs),
-    /// Render the static site from the results
-    Site,
+    /// Render the static site from one results file and the target catalog
+    Site(site::SiteArgs),
 }
 
 /// Prints a parse error, or the help or version text that clap also
@@ -57,11 +55,6 @@ fn report_parse_error(error: &clap::Error) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
-}
-
-fn not_built(milestone: &str) -> ExitCode {
-    eprintln!("tierwatch: this step is not built yet; it arrives in milestone {milestone}");
-    ExitCode::from(EXIT_NOT_BUILT)
 }
 
 fn finish(result: anyhow::Result<String>) -> ExitCode {
@@ -87,7 +80,7 @@ fn main() -> ExitCode {
             Step::Versions(args) => finish(versions::run(&args)),
             Step::Matrix(args) => finish(matrix::run(&args)),
             Step::Merge(args) => finish(merge::run(&args)),
-            Step::Site => not_built("M4 (the site)"),
+            Step::Site(args) => finish(site::run(&args)),
         },
     }
 }
@@ -140,8 +133,15 @@ mod tests {
     }
 
     #[test]
-    fn site_parses() {
-        assert_eq!(parse(&["site"]).unwrap().step, Step::Site);
+    fn site_uses_default_paths() {
+        assert_eq!(
+            parse(&["site"]).unwrap().step,
+            Step::Site(site::SiteArgs {
+                results: PathBuf::from("results"),
+                targets: PathBuf::from("targets.json"),
+                out: PathBuf::from("site"),
+            })
+        );
     }
 
     #[test]

@@ -13,10 +13,11 @@ Cargo's Rust-version-aware resolver (`incompatible-rust-versions = "fallback"`).
 difference shows whether an old-compiler build failure can be fixed by configuration
 alone, or whether you really have to downgrade.
 
-> **Status: early development (milestone M3).** `tierwatch targets` builds the target
-> catalog, `tierwatch probe` runs one build check, and a weekly workflow checks all 50
-> crates on every target and toolchain and saves one dated results file. `site` exists
-> but does nothing yet. See [Roadmap](#roadmap).
+> **Status: early development (milestone M4).** `tierwatch targets` builds the target
+> catalog, `tierwatch probe` runs one build check, a weekly workflow checks all 50 crates
+> on every target and toolchain and saves one dated results file, and `tierwatch site`
+> renders the results as a static site that the same workflow publishes to GitHub Pages.
+> See [Roadmap](#roadmap).
 
 ## Why
 
@@ -171,7 +172,7 @@ target, the toolchain or the CI runner.
 
 [`.github/workflows/refresh.yml`](.github/workflows/refresh.yml) runs every Monday at
 04:17 UTC, and by hand from the Actions tab. It checks 50 crates × 11 build targets ×
-4 toolchains × 2 resolve modes, 4,400 checks, in three stages:
+4 toolchains × 2 resolve modes, 4,400 checks, in four stages:
 
 1. **`tierwatch versions`** reads each crate's crates.io index file once and pins its
    newest release in `versions.json`. Every later job checks exactly these versions, so a
@@ -189,6 +190,8 @@ target, the toolchain or the CI runner.
    example because a job failed, are listed under `missing` rather than holding back the
    week. The workflow commits the file to the `data` branch, which holds results only and
    shares no history with `main`, and also keeps it as a workflow artifact for 90 days.
+4. **`tierwatch targets`** and **`tierwatch site`** build the target catalog and render
+   the site from the new results file, and the `deploy` job publishes it to GitHub Pages.
 
 The results file is one line of JSON. Laid out for reading, this is the file from a local
 run of the Rust 1.88 job only, so the other three toolchains are missing:
@@ -223,6 +226,41 @@ minutes and uses about 60 runner minutes, roughly 260 a month, well inside the 2
 minutes a month of a private repository on the Free plan. Public repositories use
 standard runners for free. Each job's check step stops after 130 minutes, so a run that
 goes wrong cannot use up the month.
+### The site
+
+`tierwatch site` renders one results file and `targets.json` as plain HTML, with no
+JavaScript and no template engine: the pages are built in Rust in
+[`tierwatch-core/src/site.rs`](crates/tierwatch-core/src/site.rs), with one style sheet.
+
+- **The front page** has one row per tracked target: its tier, standard library and host
+  tools, and for each toolchain how many of the 50 crates build. The QNX targets follow
+  with their metadata only.
+- **One page per build target** has a crate × toolchain grid, grouped as in
+  `config/crates.toml`, an "Oldest passing" column, and the first compiler error of every
+  cell that is not a plain build.
+- **`data/`** holds the results file and `targets.json` exactly as the run wrote them.
+
+Each cell combines the two resolve modes into one verdict:
+
+| Cell | Means |
+| --- | --- |
+| Builds | Passes with the newest dependencies and with the MSRV-aware resolver |
+| Builds with MSRV-aware resolver | Fails with the newest dependencies, passes with `fallback`: a configuration fix |
+| Builds with newest dependencies only | Passes with the newest dependencies, fails with `fallback` |
+| Fails | Fails in both modes (`compile-error` or `resolve-error`) |
+| No standard library | `target-unavailable` |
+| Inconclusive | A `timeout`, an `infra-error`, or a mode with no result |
+| Not run | No result in either mode |
+
+"Oldest passing" walks back from the newest toolchain and stops at the first failure;
+toolchains without a definite verdict are skipped. Every cell shows a word and a symbol,
+so colour is never the only signal, and wide tables scroll inside their own box.
+
+The `deploy` job needs Pages turned on once, under **Settings → Pages → Build and
+deployment → Source: GitHub Actions**; until then it fails while the results are still
+saved. GitHub Free publishes Pages from public repositories only; from a private
+repository it needs a paid plan such as GitHub Pro, and the site is public either way.
+
 ## Repository layout
 
 ```text
@@ -233,16 +271,15 @@ tierwatch/
 │   ├── targets.toml        # targets that get build checks or metadata only
 │   └── crates.toml         # the 50 crates that get build checks
 ├── crates/
-│   ├── tierwatch-core/     # data types and pure logic, no I/O
+│   ├── tierwatch-core/     # data types and pure logic, no I/O; site.rs + site.css render the pages
 │   └── tierwatch/          # command-line tool: processes, HTTP, files
 ├── tests/fixtures/         # saved rustc output, the catalog it produces, a saved index file
 └── .github/
     ├── workflows/ci.yml    # fmt, clippy and tests on every pull request
-    ├── workflows/refresh.yml  # the weekly matrix
+    ├── workflows/refresh.yml  # the weekly matrix, the site and its deploy
     └── ISSUE_TEMPLATE/     # "wrong result" and "add a target or crate"
 ```
 
-The HTML templates arrive with milestone M4.
 
 ## Building and running
 
@@ -300,6 +337,17 @@ target/release/tierwatch merge
 
 `merge` writes `results/<today>.json` and lists every check that no job file covers.
 
+To render the site from the newest file in `results/` and open it in a browser:
+
+```sh
+target/release/tierwatch targets --from tests/fixtures/rustc   # or live, as above
+target/release/tierwatch site --out site
+xdg-open site/index.html   # macOS: open site/index.html
+```
+
+`site` refuses an output directory that already holds files, so remove `site/` before
+rendering again.
+
 ## Roadmap
 
 | Milestone | Done when |
@@ -307,8 +355,8 @@ target/release/tierwatch merge
 | M0 Skeleton (done) | Workspace, licences, README, CI with fmt, clippy and tests green |
 | M1 Target catalog (done) | `tierwatch targets` writes `targets.json` from a pinned nightly, with stable availability per toolchain |
 | M2 One build check (done) | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
-| **M3 The matrix** (done) | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
-| M4 The site | GitHub Pages shows a target table and a crate × toolchain grid per target |
+| M3 The matrix (done) | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
+| **M4 The site** (built; live once Pages is on) | GitHub Pages shows a target table and a crate × toolchain grid per target |
 | M5 Launch | A short write-up of the first results, and good first issues for new contributors |
 
 ## Contributing

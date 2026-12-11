@@ -1,11 +1,14 @@
 # The weekly matrix: checks every crate in config/crates.toml on every build
-# target and stable toolchain, then commits one dated results file to the
-# `data` branch.
+# target and stable toolchain, commits one dated results file to the `data`
+# branch and publishes the site to GitHub Pages.
 #
 # Jobs:
 #   versions  builds tierwatch and pins the crate versions for the whole run
 #   matrix    one job per toolchain, all build targets (see README for why)
-#   merge     combines the job files into results/<date>.json
+#   merge     combines the job files into results/<date>.json, builds the
+#             target catalog and renders the site
+#   deploy    publishes the site; needs Pages set to "GitHub Actions" in the
+#             repository settings
 name: Weekly matrix
 
 on:
@@ -147,3 +150,36 @@ jobs:
           file=$(ls results/*.json)
           git -C data-branch commit --quiet -m "data: weekly results $(basename "$file" .json)"
           git -C data-branch push origin HEAD:refs/heads/data
+      - name: Build the target catalog
+        # Tier, std and host-tools metadata from the pinned nightly, and
+        # which targets each stable toolchain knows. config/toolchains.toml
+        # stays the only place the toolchains are written.
+        run: |
+          toolchains=$(python3 -c '
+          import tomllib
+          with open("config/toolchains.toml", "rb") as f:
+              config = tomllib.load(f)
+          print(" ".join([config["nightly"], *config["stable"]]))
+          ')
+          rustup toolchain install $toolchains --profile minimal --no-self-update
+          target/release/tierwatch targets --out targets.json
+      - name: Render the site
+        run: target/release/tierwatch site --results results --targets targets.json --out site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
