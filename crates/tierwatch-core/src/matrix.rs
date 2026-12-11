@@ -399,7 +399,7 @@ mod tests {
         .unwrap();
         assert_eq!(merged.expected_checks, 16);
         assert_eq!(merged.results.len(), 16);
-        assert!(merged.missing.is_empty());
+        assert_eq!(merged.missing, Vec::<CheckKey>::new());
         assert_eq!(merged.summary["pass"], 16);
         assert_eq!(merged.summary["missing"], 0);
 
