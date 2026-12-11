@@ -9,6 +9,16 @@ Each kept target is unchanged; only the others are removed.
 `targets.json` is what `tierwatch targets` writes from those files. The tests
 compare against it byte for byte.
 
+`index/heapless` is heapless's file from the crates.io sparse index, cut to
+four versions (0.8.0, the yanked 0.9.0, 0.9.1 and 0.9.4) and saved on
+2026-12-11 with:
+
+```sh
+curl -s https://index.crates.io/he/ap/heapless \
+  | jq -c 'select(.vers == "0.8.0" or .vers == "0.9.0" or .vers == "0.9.1" or .vers == "0.9.4")' \
+  > tests/fixtures/index/heapless
+```
+
 ## Refreshing after a toolchain change
 
 Run from the repository root with the toolchains installed

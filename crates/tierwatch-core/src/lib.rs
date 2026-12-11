@@ -12,6 +12,9 @@
 use serde::{Deserialize, Serialize};
 
 pub mod catalog;
+pub mod index;
+pub mod probe;
+pub mod timestamp;
 pub mod toolchain;
 
 /// One compilation target, as rustc describes it in its target spec metadata.

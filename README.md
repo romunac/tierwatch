@@ -13,8 +13,9 @@ Cargo's Rust-version-aware resolver (`incompatible-rust-versions = "fallback"`).
 difference shows whether an old-compiler build failure can be fixed by configuration
 alone, or whether you really have to downgrade.
 
-> **Status: early development (milestone M1).** `tierwatch targets` builds the target
-> catalog. The other commands exist but do not collect data yet. See [Roadmap](#roadmap).
+> **Status: early development (milestone M2).** `tierwatch targets` builds the target
+> catalog and `tierwatch probe` runs one build check. `merge` and `site` exist but do
+> nothing yet. See [Roadmap](#roadmap).
 
 ## Why
 
@@ -95,6 +96,38 @@ build checks, `metadata-only` for targets shown for their metadata, and `null` f
 The toolchains and tracked targets live in `config/toolchains.toml` and
 `config/targets.toml`.
 
+### One build check
+
+`tierwatch probe` checks one crate for one target on one toolchain:
+
+```sh
+tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware
+```
+
+It runs these steps in a fresh temporary directory, which it deletes afterwards:
+
+1. Reads the crate's file in the crates.io sparse index to pick the newest release that is
+   not yanked or a pre-release (or the one given with `--crate-version`) and its declared
+   `rust-version`.
+2. Runs `rustup target add` for the toolchain, so the target's standard library is there.
+3. Writes a probe crate that depends on exactly that version, with `rust-version` set to
+   the toolchain and Cargo's `incompatible-rust-versions` set by `--mode`: `allow` for
+   `latest`, `fallback` for `msrv-aware`. Default features are off on bare-metal targets
+   (`-none` in the triple) and on elsewhere.
+4. Runs `cargo +stable generate-lockfile`, so the newest Cargo picks the dependency
+   versions.
+5. Runs `cargo +<toolchain> check --locked --target <target> --ignore-rust-version`.
+
+`--ignore-rust-version` makes the old toolchain try the build even when the crate
+declares a newer `rust-version`. The result then says whether the code really compiles,
+and `declared_rust_version` shows what the crate promises. Each Cargo step stops after
+`--timeout` seconds (600 by default). The toolchain must already be installed; tierwatch
+never installs one.
+
+The result goes to stdout, and also to a file with `--out`. A failed build is a result
+and exits with 0; exit code 1 means no result could be recorded, for example because the
+toolchain is missing or the crate version does not exist.
+
 ### Build check results
 
 Every build check result is a JSON object like this one:
@@ -114,10 +147,19 @@ Every build check result is a JSON object like this one:
 }
 ```
 
-`outcome.status` is one of `pass`, `compile-error`, `resolve-error`,
-`target-unavailable`, `timeout` or `infra-error`. Only `compile-error` and
-`resolve-error` count against a crate; the others are about the target, the toolchain or
-the CI runner.
+`outcome.status` is one of these:
+
+| Status | Means | Extra field |
+| --- | --- | --- |
+| `pass` | `cargo check` succeeded | |
+| `compile-error` | rustc failed, or the old Cargo cannot read a crate's manifest | `first_error` |
+| `resolve-error` | Cargo found no set of dependency versions that fit | `message` |
+| `target-unavailable` | rustup has no standard library for this target and toolchain | |
+| `timeout` | a step ran past the limit | `seconds` |
+| `infra-error` | network, disk or another runner problem | `message` |
+
+Only `compile-error` and `resolve-error` count against a crate; the others are about the
+target, the toolchain or the CI runner.
 
 ## Repository layout
 
@@ -130,7 +172,7 @@ tierwatch/
 ├── crates/
 │   ├── tierwatch-core/     # data types and pure logic, no I/O
 │   └── tierwatch/          # command-line tool: processes, HTTP, files
-├── tests/fixtures/         # saved rustc output and the catalog it produces
+├── tests/fixtures/         # saved rustc output, the catalog it produces, a saved index file
 └── .github/
     ├── workflows/ci.yml    # fmt, clippy and tests on every pull request
     └── ISSUE_TEMPLATE/     # "wrong result" and "add a target or crate"
@@ -140,7 +182,8 @@ tierwatch/
 
 ## Building and running
 
-You need Rust 1.85 or newer ([install with rustup](https://rustup.rs/)).
+You need Rust 1.85 or newer ([install with rustup](https://rustup.rs/)). `tierwatch probe`
+also needs rustup and curl on `PATH`.
 
 ```sh
 git clone <this repository>
@@ -166,13 +209,27 @@ done
 cargo run -p tierwatch -- targets
 ```
 
+To run one build check, install the toolchain to check with, then probe:
+
+```sh
+rustup toolchain install 1.78 --profile minimal
+cargo run -p tierwatch -- probe heapless --target thumbv7em-none-eabihf --toolchain 1.78
+```
+
+The test that runs this check for real needs the network and Rust 1.78, so it is skipped
+by default. Run it with:
+
+```sh
+cargo test -p tierwatch --test probe_cli -- --ignored
+```
+
 ## Roadmap
 
 | Milestone | Done when |
 | --- | --- |
 | M0 Skeleton (done) | Workspace, licences, README, CI with fmt, clippy and tests green |
-| **M1 Target catalog** (done) | `tierwatch targets` writes `targets.json` from a pinned nightly, with stable availability per toolchain |
-| M2 One build check | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
+| M1 Target catalog (done) | `tierwatch targets` writes `targets.json` from a pinned nightly, with stable availability per toolchain |
+| **M2 One build check** (done) | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
 | M3 The matrix | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
 | M4 The site | GitHub Pages shows a target table and a crate × toolchain grid per target |
 | M5 Launch | A short write-up of the first results, and good first issues for new contributors |

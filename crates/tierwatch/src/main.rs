@@ -3,6 +3,7 @@
 //! Each subcommand is one step of the pipeline and reads and writes plain
 //! files. Steps that later milestones build report which milestone that is.
 
+mod probe;
 mod targets;
 
 use std::process::ExitCode;
@@ -30,7 +31,7 @@ enum Step {
     /// Write targets.json from rustc's target metadata
     Targets(targets::TargetsArgs),
     /// Run one cargo check of one crate for one target and toolchain
-    Probe,
+    Probe(probe::ProbeArgs),
     /// Combine per-job result files into one dated results file
     Merge,
     /// Render the static site from the results
@@ -74,7 +75,7 @@ fn main() -> ExitCode {
         Err(error) => report_parse_error(&error),
         Ok(cli) => match cli.step {
             Step::Targets(args) => finish(targets::run(&args)),
-            Step::Probe => not_built("M2 (one build check)"),
+            Step::Probe(args) => finish(probe::run(&args)),
             Step::Merge => not_built("M3 (the matrix)"),
             Step::Site => not_built("M4 (the site)"),
         },
@@ -130,12 +131,86 @@ mod tests {
 
     #[test]
     fn later_steps_parse() {
-        for (name, step) in [
-            ("probe", Step::Probe),
-            ("merge", Step::Merge),
-            ("site", Step::Site),
-        ] {
+        for (name, step) in [("merge", Step::Merge), ("site", Step::Site)] {
             assert_eq!(parse(&[name]).unwrap().step, step);
+        }
+    }
+
+    #[test]
+    fn probe_parses_the_milestone_example() {
+        let cli = parse(&[
+            "probe",
+            "heapless",
+            "--target",
+            "thumbv7em-none-eabihf",
+            "--toolchain",
+            "1.78",
+            "--mode",
+            "msrv-aware",
+        ])
+        .unwrap();
+        let Step::Probe(args) = cli.step else {
+            panic!("parsed as {:?}", cli.step);
+        };
+        assert_eq!(args.crate_name.as_str(), "heapless");
+        assert_eq!(args.target.as_str(), "thumbv7em-none-eabihf");
+        assert_eq!(args.toolchain.to_string(), "1.78");
+        assert_eq!(args.mode, probe::ModeArg::MsrvAware);
+        assert_eq!(args.crate_version, None);
+        assert_eq!(args.timeout, 600);
+    }
+
+    #[test]
+    fn probe_rejects_bad_values() {
+        for args in [
+            &[
+                "probe",
+                "heapless",
+                "--target",
+                "thumbv7em-none-eabihf",
+                "--toolchain",
+                "1.77",
+            ][..],
+            &[
+                "probe",
+                "heapless",
+                "--target",
+                "thumbv7em",
+                "--toolchain",
+                "1.78",
+            ],
+            &[
+                "probe",
+                "../x",
+                "--target",
+                "thumbv7em-none-eabihf",
+                "--toolchain",
+                "1.78",
+            ],
+            &[
+                "probe",
+                "heapless",
+                "--target",
+                "thumbv7em-none-eabihf",
+                "--toolchain",
+                "1.78",
+                "--mode",
+                "oldest",
+            ],
+            &[
+                "probe",
+                "heapless",
+                "--target",
+                "thumbv7em-none-eabihf",
+                "--toolchain",
+                "1.78",
+                "--timeout",
+                "0",
+            ],
+            &["probe", "heapless", "--toolchain", "1.78"],
+        ] {
+            let error = parse(args).unwrap_err();
+            assert!(error.use_stderr(), "{args:?}");
         }
     }
 
