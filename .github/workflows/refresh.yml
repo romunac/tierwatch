@@ -1,0 +1,149 @@
+# The weekly matrix: checks every crate in config/crates.toml on every build
+# target and stable toolchain, then commits one dated results file to the
+# `data` branch.
+#
+# Jobs:
+#   versions  builds tierwatch and pins the crate versions for the whole run
+#   matrix    one job per toolchain, all build targets (see README for why)
+#   merge     combines the job files into results/<date>.json
+name: Weekly matrix
+
+on:
+  schedule:
+    # Mondays at 04:17 UTC; an odd minute avoids the busy top of the hour.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+# Never run two weekly runs at once; the second waits.
+concurrency:
+  group: weekly-matrix
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  versions:
+    name: Pin crate versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      toolchains: ${{ steps.toolchains.outputs.list }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build tierwatch
+        run: cargo build --release --locked -p tierwatch
+      - name: Pin the newest release of every crate
+        run: target/release/tierwatch versions --out versions.json
+      - name: List the toolchains for the matrix
+        id: toolchains
+        # config/toolchains.toml stays the only place the list is written.
+        run: |
+          python3 -c '
+          import json, tomllib
+          with open("config/toolchains.toml", "rb") as f:
+              print("list=" + json.dumps(tomllib.load(f)["stable"]))
+          ' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tierwatch
+          path: |
+            target/release/tierwatch
+            versions.json
+          retention-days: 7
+          if-no-files-found: error
+
+  matrix:
+    name: Rust ${{ matrix.toolchain }}
+    needs: versions
+    runs-on: ubuntu-latest
+    # The job limit sits above the step limit, so the step stops first and
+    # the upload below still runs.
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ${{ fromJSON(needs.versions.outputs.toolchains) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: tierwatch
+      - name: Install toolchains
+        # stable writes the lockfiles; the toolchain under test checks.
+        run: |
+          rustup toolchain install stable ${{ matrix.toolchain }} --profile minimal --no-self-update
+          chmod +x target/release/tierwatch
+      - name: Check every crate on every build target
+        timeout-minutes: 130
+        run: |
+          target/release/tierwatch matrix \
+            --toolchain ${{ matrix.toolchain }} \
+            --versions versions.json \
+            --out jobs/job-${{ matrix.toolchain }}.json
+      - uses: actions/upload-artifact@v7
+        # A job stopped part way through still hands over what it checked.
+        if: always()
+        with:
+          name: job-${{ matrix.toolchain }}
+          path: jobs/job-${{ matrix.toolchain }}.json
+          retention-days: 7
+          if-no-files-found: warn
+
+  merge:
+    name: Merge and publish
+    needs: [versions, matrix]
+    # Merge whatever the matrix jobs left, even if one failed; the results
+    # file lists the missing checks.
+    if: ${{ !cancelled() && needs.versions.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: tierwatch
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: job-*
+          path: jobs
+          merge-multiple: true
+      - name: Merge the job files
+        run: |
+          chmod +x target/release/tierwatch
+          target/release/tierwatch merge --versions versions.json --jobs jobs --out-dir results
+      - uses: actions/upload-artifact@v7
+        with:
+          name: results
+          path: results/
+          retention-days: 90
+      - name: Commit the results file to the data branch
+        # The data branch holds results only. It has no history in common
+        # with main, so results never clutter the code history.
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin data > /dev/null; then
+            git fetch --depth=1 origin data
+            git worktree add --detach data-branch FETCH_HEAD
+          else
+            git worktree add --detach data-branch
+            git -C data-branch checkout --orphan data
+            git -C data-branch rm -r --quiet --force .
+          fi
+          mkdir -p data-branch/results
+          cp results/*.json data-branch/results/
+          git -C data-branch add results
+          if git -C data-branch diff --cached --quiet; then
+            echo "The results file is unchanged; nothing to commit."
+            exit 0
+          fi
+          file=$(ls results/*.json)
+          git -C data-branch commit --quiet -m "data: weekly results $(basename "$file" .json)"
+          git -C data-branch push origin HEAD:refs/heads/data

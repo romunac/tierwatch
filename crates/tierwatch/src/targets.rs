@@ -1,15 +1,15 @@
 //! `tierwatch targets`: builds `targets.json` from rustc's own output.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, bail};
-use serde::de::DeserializeOwned;
 use tierwatch_core::catalog::{
     TargetCatalog, TargetSelection, build_catalog, parse_target_list, parse_target_specs,
 };
 use tierwatch_core::toolchain::{RustVersion, ToolchainConfig, Toolchains};
+
+use crate::files::{Layout, read_file, read_toml, write_json};
 
 /// File name of the nightly's target specs in a `--from` directory.
 const SAVED_SPECS_FILE: &str = "all-target-specs.json";
@@ -92,24 +92,17 @@ pub fn run(args: &TargetsArgs) -> anyhow::Result<String> {
     }
 
     let catalog = build_catalog(&toolchains.nightly, specs, &target_lists, &selection)?;
-    write_json(&args.out, &catalog)?;
+    // Pretty-printed, so diffs between runs stay readable.
+    write_json(&args.out, &catalog, Layout::Pretty)?;
     Ok(summary(&catalog, &args.out))
 }
 
-fn load_toolchains(path: &Path) -> anyhow::Result<Toolchains> {
+/// Reads and checks `toolchains.toml`.
+pub(crate) fn load_toolchains(path: &Path) -> anyhow::Result<Toolchains> {
     let config: ToolchainConfig = read_toml(path)?;
     config
         .validate()
         .with_context(|| format!("checking {}", path.display()))
-}
-
-fn read_file(path: &Path) -> anyhow::Result<String> {
-    fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))
-}
-
-fn read_toml<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
-    let text = read_file(path)?;
-    toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
 }
 
 /// Runs `rustc +<toolchain> <args>` and returns what it printed.
@@ -131,13 +124,6 @@ fn run_rustc(toolchain: &str, args: &[&str]) -> anyhow::Result<String> {
     }
     String::from_utf8(output.stdout)
         .with_context(|| format!("`{command_line}` printed text that is not UTF-8"))
-}
-
-fn write_json(path: &Path, catalog: &TargetCatalog) -> anyhow::Result<()> {
-    // Pretty-printed with a final newline, so diffs between runs stay readable.
-    let mut json = serde_json::to_string_pretty(catalog).context("serializing the catalog")?;
-    json.push('\n');
-    fs::write(path, json).with_context(|| format!("could not write {}", path.display()))
 }
 
 fn summary(catalog: &TargetCatalog, out: &Path) -> String {

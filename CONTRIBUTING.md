@@ -55,6 +55,16 @@ in the pull request.
 toolchains, refresh the saved rustc output as `tests/fixtures/README.md` describes, so
 the tests keep using real compiler output.
 
+## Adding or removing a crate
+
+`config/crates.toml` lists the crates that get build checks, under the heading each one
+appears under on the site. A crate belongs on the list when embedded or safety-critical
+projects commonly depend on it, it builds with `default-features = false` on bare-metal
+targets, and it is not tied to one architecture (crates like `cortex-m` are better
+covered by their own CI). Run the tests afterwards: one of them checks that the list is
+valid and has exactly 50 entries, so a swap keeps the count and a change in size updates
+that test and the README.
+
 ## Dependencies
 
 Keep the list short. Every dependency must use a permissive licence that is compatible

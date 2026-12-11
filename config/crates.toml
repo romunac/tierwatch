@@ -1,0 +1,223 @@
+# The crates that get build checks (milestone M3): 50 popular crates that
+# support `no_std`, picked by hand for version 1. Ranking by downloads comes
+# later.
+#
+# Every crate is checked on every target in targets.toml, so a crate belongs
+# here only if it is meant to build on any architecture. Crates tied to one
+# architecture, such as cortex-m or riscv, would fail on the others for a
+# reason that says nothing about the compiler; they wait for per-target
+# crate lists.
+#
+# `group` is the heading the crate appears under on the site. Order here is
+# the order on the site.
+
+# Hardware and I/O abstractions that drivers and HALs build on.
+[[crate]]
+name = "embedded-hal"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "embedded-hal-async"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "embedded-io"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "embedded-io-async"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "embedded-storage"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "nb"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "critical-section"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "defmt"
+group = "Embedded interfaces"
+
+[[crate]]
+name = "embedded-graphics"
+group = "Embedded interfaces"
+
+# Atomics, locks and async building blocks. Several need compare-and-swap,
+# which thumbv6m and riscv32imc lack, so they show real target differences.
+[[crate]]
+name = "portable-atomic"
+group = "Concurrency and async"
+
+[[crate]]
+name = "spin"
+group = "Concurrency and async"
+
+[[crate]]
+name = "once_cell"
+group = "Concurrency and async"
+
+[[crate]]
+name = "lock_api"
+group = "Concurrency and async"
+
+[[crate]]
+name = "embassy-sync"
+group = "Concurrency and async"
+
+[[crate]]
+name = "embassy-futures"
+group = "Concurrency and async"
+
+[[crate]]
+name = "futures-core"
+group = "Concurrency and async"
+
+[[crate]]
+name = "pin-project-lite"
+group = "Concurrency and async"
+
+# Fixed-capacity and allocation-backed collections.
+[[crate]]
+name = "heapless"
+group = "Collections"
+
+[[crate]]
+name = "arrayvec"
+group = "Collections"
+
+[[crate]]
+name = "smallvec"
+group = "Collections"
+
+[[crate]]
+name = "hashbrown"
+group = "Collections"
+
+[[crate]]
+name = "indexmap"
+group = "Collections"
+
+[[crate]]
+name = "bitvec"
+group = "Collections"
+
+# Serialization formats and text encodings used on the wire.
+[[crate]]
+name = "serde"
+group = "Serialization and encoding"
+
+[[crate]]
+name = "postcard"
+group = "Serialization and encoding"
+
+[[crate]]
+name = "serde-json-core"
+group = "Serialization and encoding"
+
+[[crate]]
+name = "minicbor"
+group = "Serialization and encoding"
+
+[[crate]]
+name = "prost"
+group = "Serialization and encoding"
+
+[[crate]]
+name = "base64"
+group = "Serialization and encoding"
+
+[[crate]]
+name = "hex"
+group = "Serialization and encoding"
+
+# Reading and writing raw bytes and bit fields.
+[[crate]]
+name = "bitflags"
+group = "Bytes and bits"
+
+[[crate]]
+name = "byteorder"
+group = "Bytes and bits"
+
+[[crate]]
+name = "bytemuck"
+group = "Bytes and bits"
+
+[[crate]]
+name = "zerocopy"
+group = "Bytes and bits"
+
+[[crate]]
+name = "bytes"
+group = "Bytes and bits"
+
+# Math without std, fixed-point and half-precision numbers, and time.
+[[crate]]
+name = "libm"
+group = "Numbers and time"
+
+[[crate]]
+name = "num-traits"
+group = "Numbers and time"
+
+[[crate]]
+name = "micromath"
+group = "Numbers and time"
+
+[[crate]]
+name = "fixed"
+group = "Numbers and time"
+
+[[crate]]
+name = "half"
+group = "Numbers and time"
+
+[[crate]]
+name = "fugit"
+group = "Numbers and time"
+
+[[crate]]
+name = "chrono"
+group = "Numbers and time"
+
+# Hashes, checksums, ciphers and random number traits (RustCrypto and friends).
+[[crate]]
+name = "sha2"
+group = "Crypto and checksums"
+
+[[crate]]
+name = "crc"
+group = "Crypto and checksums"
+
+[[crate]]
+name = "aes"
+group = "Crypto and checksums"
+
+[[crate]]
+name = "rand_core"
+group = "Crypto and checksums"
+
+# Parsing and small utilities. thiserror, like defmt above, pulls in proc
+# macros, which are built for the host, so it also checks syn and friends on
+# the old compilers.
+[[crate]]
+name = "nom"
+group = "Parsing and utilities"
+
+[[crate]]
+name = "memchr"
+group = "Parsing and utilities"
+
+[[crate]]
+name = "cfg-if"
+group = "Parsing and utilities"
+
+[[crate]]
+name = "thiserror"
+group = "Parsing and utilities"

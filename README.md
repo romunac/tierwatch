@@ -13,9 +13,10 @@ Cargo's Rust-version-aware resolver (`incompatible-rust-versions = "fallback"`).
 difference shows whether an old-compiler build failure can be fixed by configuration
 alone, or whether you really have to downgrade.
 
-> **Status: early development (milestone M2).** `tierwatch targets` builds the target
-> catalog and `tierwatch probe` runs one build check. `merge` and `site` exist but do
-> nothing yet. See [Roadmap](#roadmap).
+> **Status: early development (milestone M3).** `tierwatch targets` builds the target
+> catalog, `tierwatch probe` runs one build check, and a weekly workflow checks all 50
+> crates on every target and toolchain and saves one dated results file. `site` exists
+> but does nothing yet. See [Roadmap](#roadmap).
 
 ## Why
 
@@ -45,7 +46,8 @@ and links to these sources rather than replacing them.
 - **4 toolchains:** current stable and the stable releases from about 6, 12 and 18 months
   earlier, never older than 1.78.
 - **50 hand-picked crates** that support `no_std`, such as heapless, serde, libm,
-  bitflags, embedded-hal and critical-section.
+  bitflags, embedded-hal and critical-section. The list and the reasons for it are in
+  [`config/crates.toml`](config/crates.toml).
 - **Output:** a static site on GitHub Pages and the raw JSON, refreshed weekly.
 
 Not in version 1: tier 3 targets (they need nightly and `-Zbuild-std`), linking or running
@@ -54,15 +56,19 @@ tests, and feature combinations beyond "default features" on Linux and
 
 ## How it works
 
-The tool is four steps. Each step reads and writes plain files, so you can run any one of
-them on your machine with the same command CI uses.
+Each step reads and writes plain files, so you can run any one of them on your machine
+with the same command CI uses.
 
 | Step | Command | Does |
 | --- | --- | --- |
 | 1 | `tierwatch targets` | Reads rustc's target metadata and writes `targets.json` |
-| 2 | `tierwatch probe` | Runs one `cargo check` of one crate for one target and toolchain |
-| 3 | `tierwatch merge` | Combines per-job results into one dated results file |
-| 4 | `tierwatch site` | Renders the static site |
+| 2 | `tierwatch versions` | Pins the crate versions for one weekly run in `versions.json` |
+| 3 | `tierwatch matrix` | Checks every pinned crate on one toolchain for every build target |
+| 4 | `tierwatch merge` | Combines the job files into one dated results file |
+| 5 | `tierwatch site` | Renders the static site |
+
+`tierwatch probe` runs a single build check, the same check that `matrix` runs thousands
+of times, for when you want to try one crate yourself.
 
 ### The target catalog
 
@@ -161,6 +167,62 @@ Every build check result is a JSON object like this one:
 Only `compile-error` and `resolve-error` count against a crate; the others are about the
 target, the toolchain or the CI runner.
 
+### The weekly matrix
+
+[`.github/workflows/refresh.yml`](.github/workflows/refresh.yml) runs every Monday at
+04:17 UTC, and by hand from the Actions tab. It checks 50 crates × 11 build targets ×
+4 toolchains × 2 resolve modes, 4,400 checks, in three stages:
+
+1. **`tierwatch versions`** reads each crate's crates.io index file once and pins its
+   newest release in `versions.json`. Every later job checks exactly these versions, so a
+   release published during the run cannot split the results.
+2. **`tierwatch matrix`**, one job per toolchain, checks every pinned crate on every build
+   target in both modes and writes one job file. It does the same steps as `probe`, but
+   installs each target's standard library once, writes one lockfile per crate and mode
+   for all targets (Cargo resolves without looking at the target), and shares one build
+   directory, so a dependency that many crates use is checked once per target. The job
+   file is rewritten after each crate, so a job that runs out of time still hands over
+   what it finished.
+3. **`tierwatch merge`** checks the job files against the plan and writes
+   `results/<YYYY-MM-DD>.json`. It refuses results for a crate version other than the
+   pinned one, results outside the plan and duplicates; checks with no result, for
+   example because a job failed, are listed under `missing` rather than holding back the
+   week. The workflow commits the file to the `data` branch, which holds results only and
+   shares no history with `main`, and also keeps it as a workflow artifact for 90 days.
+
+The results file is one line of JSON. Laid out for reading, this is the file from a local
+run of the Rust 1.88 job only, so the other three toolchains are missing:
+
+```json
+{
+  "format": 1,
+  "date": "2026-12-11",
+  "versions_picked_at": "2026-12-11T16:25:50Z",
+  "toolchains": ["1.100", "1.96", "1.92", "1.88"],
+  "targets": ["thumbv6m-none-eabi", "..."],
+  "crates": [
+    { "name": "embedded-hal", "version": "1.0.0", "declared_rust_version": "1.60", "group": "Embedded interfaces" }
+  ],
+  "expected_checks": 4400,
+  "summary": { "pass": 1046, "compile-error": 54, "missing": 3300 },
+  "missing": [ { "crate_name": "embedded-hal", "toolchain": "1.100", "target": "thumbv6m-none-eabi", "mode": "latest" } ],
+  "results": [ { "crate_name": "embedded-hal", "...": "one build check result each" } ]
+}
+```
+
+`format` changes whenever a change could break a reader. `results` is sorted by crate,
+target, toolchain and mode, in the order of the lists above it.
+
+**Run time and cost.** One job per toolchain, rather than one per target and toolchain
+pair, keeps the run inside the free GitHub Actions minutes of a private repository:
+44 jobs would each repeat the setup and the shared dependency builds. The full Rust 1.88
+job, 1,100 checks, took 7 minutes 49 seconds on a 4-core machine and used under 7 minutes
+of CPU time. GitHub's runners for private repositories have 2 cores, so expect roughly 10
+to 15 minutes per job. The four jobs run side by side, so a run takes about 15 to 20
+minutes and uses about 60 runner minutes, roughly 260 a month, well inside the 2,000 free
+minutes a month of a private repository on the Free plan. Public repositories use
+standard runners for free. Each job's check step stops after 130 minutes, so a run that
+goes wrong cannot use up the month.
 ## Repository layout
 
 ```text
@@ -168,17 +230,19 @@ tierwatch/
 ├── Cargo.toml              # workspace
 ├── config/
 │   ├── toolchains.toml     # pinned nightly and the stable toolchains
-│   └── targets.toml        # targets that get build checks or metadata only
+│   ├── targets.toml        # targets that get build checks or metadata only
+│   └── crates.toml         # the 50 crates that get build checks
 ├── crates/
 │   ├── tierwatch-core/     # data types and pure logic, no I/O
 │   └── tierwatch/          # command-line tool: processes, HTTP, files
 ├── tests/fixtures/         # saved rustc output, the catalog it produces, a saved index file
 └── .github/
     ├── workflows/ci.yml    # fmt, clippy and tests on every pull request
+    ├── workflows/refresh.yml  # the weekly matrix
     └── ISSUE_TEMPLATE/     # "wrong result" and "add a target or crate"
 ```
 
-`config/crates.toml` and the HTML templates arrive with the milestones that use them.
+The HTML templates arrive with milestone M4.
 
 ## Building and running
 
@@ -223,14 +287,27 @@ by default. Run it with:
 cargo test -p tierwatch --test probe_cli -- --ignored
 ```
 
+To run part of the weekly matrix, pin the versions, run a job and merge it. `--crate`
+and `--target` narrow a job; leave them out for the whole matrix of one toolchain:
+
+```sh
+rustup toolchain install stable 1.88 --profile minimal
+cargo build --release -p tierwatch
+target/release/tierwatch versions
+target/release/tierwatch matrix --toolchain 1.88 --crate heapless --out jobs/job-1.88.json
+target/release/tierwatch merge
+```
+
+`merge` writes `results/<today>.json` and lists every check that no job file covers.
+
 ## Roadmap
 
 | Milestone | Done when |
 | --- | --- |
 | M0 Skeleton (done) | Workspace, licences, README, CI with fmt, clippy and tests green |
 | M1 Target catalog (done) | `tierwatch targets` writes `targets.json` from a pinned nightly, with stable availability per toolchain |
-| **M2 One build check** (done) | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
-| M3 The matrix | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
+| M2 One build check (done) | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
+| **M3 The matrix** (done) | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
 | M4 The site | GitHub Pages shows a target table and a crate × toolchain grid per target |
 | M5 Launch | A short write-up of the first results, and good first issues for new contributors |
 

@@ -12,7 +12,9 @@
 use serde::{Deserialize, Serialize};
 
 pub mod catalog;
+pub mod crate_list;
 pub mod index;
+pub mod matrix;
 pub mod probe;
 pub mod timestamp;
 pub mod toolchain;
@@ -155,6 +157,19 @@ impl Outcome {
     pub fn is_pass(&self) -> bool {
         matches!(self, Outcome::Pass)
     }
+
+    /// The `status` value of this outcome in JSON, such as `compile-error`.
+    #[must_use]
+    pub fn status(&self) -> &'static str {
+        match self {
+            Outcome::Pass => "pass",
+            Outcome::CompileError { .. } => "compile-error",
+            Outcome::ResolveError { .. } => "resolve-error",
+            Outcome::TargetUnavailable => "target-unavailable",
+            Outcome::Timeout { .. } => "timeout",
+            Outcome::InfraError { .. } => "infra-error",
+        }
+    }
 }
 
 /// One build check, with everything needed to reproduce it.
@@ -241,6 +256,27 @@ mod tests {
         ];
         for (outcome, expected) in cases {
             assert_eq!(outcome.blames_crate(), expected, "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn status_matches_the_json_tag() {
+        for outcome in [
+            Outcome::Pass,
+            Outcome::CompileError {
+                first_error: String::new(),
+            },
+            Outcome::ResolveError {
+                message: String::new(),
+            },
+            Outcome::TargetUnavailable,
+            Outcome::Timeout { seconds: 1 },
+            Outcome::InfraError {
+                message: String::new(),
+            },
+        ] {
+            let json = serde_json::to_value(&outcome).unwrap();
+            assert_eq!(json["status"], outcome.status(), "{outcome:?}");
         }
     }
 

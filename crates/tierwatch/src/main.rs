@@ -3,8 +3,12 @@
 //! Each subcommand is one step of the pipeline and reads and writes plain
 //! files. Steps that later milestones build report which milestone that is.
 
+mod files;
+mod matrix;
+mod merge;
 mod probe;
 mod targets;
+mod versions;
 
 use std::process::ExitCode;
 
@@ -32,8 +36,12 @@ enum Step {
     Targets(targets::TargetsArgs),
     /// Run one cargo check of one crate for one target and toolchain
     Probe(probe::ProbeArgs),
+    /// Pin the crate versions that a weekly run checks
+    Versions(versions::VersionsArgs),
+    /// Check every pinned crate on one toolchain for many targets
+    Matrix(matrix::MatrixArgs),
     /// Combine per-job result files into one dated results file
-    Merge,
+    Merge(merge::MergeArgs),
     /// Render the static site from the results
     Site,
 }
@@ -76,7 +84,9 @@ fn main() -> ExitCode {
         Ok(cli) => match cli.step {
             Step::Targets(args) => finish(targets::run(&args)),
             Step::Probe(args) => finish(probe::run(&args)),
-            Step::Merge => not_built("M3 (the matrix)"),
+            Step::Versions(args) => finish(versions::run(&args)),
+            Step::Matrix(args) => finish(matrix::run(&args)),
+            Step::Merge(args) => finish(merge::run(&args)),
             Step::Site => not_built("M4 (the site)"),
         },
     }
@@ -130,9 +140,61 @@ mod tests {
     }
 
     #[test]
-    fn later_steps_parse() {
-        for (name, step) in [("merge", Step::Merge), ("site", Step::Site)] {
-            assert_eq!(parse(&[name]).unwrap().step, step);
+    fn site_parses() {
+        assert_eq!(parse(&["site"]).unwrap().step, Step::Site);
+    }
+
+    #[test]
+    fn matrix_steps_use_default_paths() {
+        let Step::Versions(versions) = parse(&["versions"]).unwrap().step else {
+            panic!("versions did not parse");
+        };
+        assert_eq!(versions.out, PathBuf::from("versions.json"));
+
+        let Step::Matrix(matrix) = parse(&["matrix", "--toolchain", "1.88", "--out", "j.json"])
+            .unwrap()
+            .step
+        else {
+            panic!("matrix did not parse");
+        };
+        assert!(matrix.targets.is_empty() && matrix.crates.is_empty());
+        assert_eq!(matrix.versions, PathBuf::from("versions.json"));
+
+        let Step::Merge(merge) = parse(&["merge"]).unwrap().step else {
+            panic!("merge did not parse");
+        };
+        assert_eq!(merge.jobs, PathBuf::from("jobs"));
+        assert_eq!(merge.out_dir, PathBuf::from("results"));
+        assert_eq!(merge.date, None);
+    }
+
+    #[test]
+    fn matrix_steps_reject_bad_values() {
+        for args in [
+            &["matrix", "--toolchain", "1.88"][..],
+            &["matrix", "--toolchain", "1.77", "--out", "j.json"],
+            &[
+                "matrix",
+                "--toolchain",
+                "1.88",
+                "--out",
+                "j",
+                "--target",
+                "x",
+            ],
+            &[
+                "matrix",
+                "--toolchain",
+                "1.88",
+                "--out",
+                "j",
+                "--crate",
+                "../x",
+            ],
+            &["merge", "--date", "2026-13-01"],
+        ] {
+            let error = parse(args).unwrap_err();
+            assert!(error.use_stderr(), "{args:?}");
         }
     }
 

@@ -33,7 +33,7 @@ use tierwatch_core::{Outcome, ProbeResult, ResolveMode};
 const LOCKFILE_TOOLCHAIN: &str = "stable";
 
 /// Default limit for each Cargo step, in seconds.
-const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
+pub(crate) const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
 
 /// Limit for fetching the index file, in seconds.
 const INDEX_FETCH_TIMEOUT_SECONDS: &str = "60";
@@ -110,7 +110,7 @@ pub struct ProbeArgs {
 }
 
 /// Accepts a Rust version no older than the oldest supported toolchain.
-fn parse_supported_toolchain(text: &str) -> Result<RustVersion, String> {
+pub(crate) fn parse_supported_toolchain(text: &str) -> Result<RustVersion, String> {
     let version: RustVersion = text.parse().map_err(|e| format!("{e}"))?;
     if version < RustVersion::OLDEST_SUPPORTED {
         return Err(format!(
@@ -172,8 +172,7 @@ fn probe(args: &ProbeArgs, work_dir: &Path) -> anyhow::Result<String> {
         mode: spec.mode,
         default_features: spec.default_features,
         outcome,
-        // Saturates after 584 million years.
-        duration_ms: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+        duration_ms: duration_ms(duration),
         checked_at,
     };
     serde_json::to_string_pretty(&result).context("serializing the result")
@@ -203,12 +202,15 @@ fn pick_release<'a>(
 ///
 /// curl is on every CI runner and honours the usual proxy and certificate
 /// settings, which keeps an HTTP stack out of the dependencies.
-fn fetch_index(crate_name: &CrateName, work_dir: &Path) -> anyhow::Result<String> {
+pub(crate) fn fetch_index(crate_name: &CrateName, work_dir: &Path) -> anyhow::Result<String> {
     let url = crate_name.index_url();
     let file = work_dir.join("index.txt");
     let output = Command::new("curl")
         .args(["--silent", "--show-error", "--location"])
         .args(["--max-time", INDEX_FETCH_TIMEOUT_SECONDS])
+        // curl retries only errors that are likely to pass, such as a
+        // timeout or an HTTP 5xx, never a 404.
+        .args(["--retry", "2"])
         .args(["--write-out", "%{http_code}", "--output"])
         .arg(&file)
         .arg(&url)
@@ -235,46 +237,92 @@ fn check(
     timeout: Duration,
 ) -> anyhow::Result<(Outcome, Duration)> {
     let toolchain = spec.toolchain.to_string();
-    let target = spec.target.as_str();
-
-    let mut add_target = Command::new("rustup");
-    add_target.args(["target", "add", "--toolchain", &toolchain, target]);
-    let step = run_step(add_target, work_dir, "rustup-target-add", timeout)?;
-    match step {
-        Step::TimedOut => return Ok((timeout_outcome(timeout), Duration::ZERO)),
-        Step::Failed(stderr) => {
-            return match classify_target_install(&stderr) {
-                TargetInstallFailure::ToolchainMissing => bail!(
-                    "Rust {toolchain} is not installed; install it with \
-                     `rustup toolchain install {toolchain} --profile minimal`"
-                ),
-                TargetInstallFailure::Outcome(outcome) => Ok((outcome, Duration::ZERO)),
-            };
-        }
-        Step::Succeeded => {}
+    if let Some(outcome) = install_target(&toolchain, &spec.target, work_dir, timeout)? {
+        return Ok((outcome, Duration::ZERO));
     }
 
     let crate_dir = work_dir.join("probe");
     write_probe_crate(spec, &crate_dir)?;
+    if let Some(outcome) = generate_lockfile(&crate_dir, timeout)? {
+        return Ok((outcome, Duration::ZERO));
+    }
+    cargo_check(&crate_dir, &toolchain, &spec.target, None, timeout)
+}
 
+/// Step 2: `rustup target add` for the toolchain.
+///
+/// Returns `None` when the target's standard library is installed, or the
+/// outcome to record when it cannot be.
+///
+/// # Errors
+///
+/// Fails when the toolchain is not installed or rustup cannot be started,
+/// because then no check on this toolchain can give a result.
+pub(crate) fn install_target(
+    toolchain: &str,
+    target: &TargetTriple,
+    work_dir: &Path,
+    timeout: Duration,
+) -> anyhow::Result<Option<Outcome>> {
+    let mut add_target = Command::new("rustup");
+    add_target.args(["target", "add", "--toolchain", toolchain, target.as_str()]);
+    match run_step(add_target, work_dir, "rustup-target-add", timeout)? {
+        Step::Succeeded => Ok(None),
+        Step::TimedOut => Ok(Some(timeout_outcome(timeout))),
+        Step::Failed(stderr) => match classify_target_install(&stderr) {
+            TargetInstallFailure::ToolchainMissing => bail!(
+                "Rust {toolchain} is not installed; install it with \
+                 `rustup toolchain install {toolchain} --profile minimal`"
+            ),
+            TargetInstallFailure::Outcome(outcome) => Ok(Some(outcome)),
+        },
+    }
+}
+
+/// Step 4: the newest Cargo writes the probe crate's lockfile.
+///
+/// Returns `None` on success, or the outcome to record when Cargo finds no
+/// set of versions or the step fails.
+pub(crate) fn generate_lockfile(
+    crate_dir: &Path,
+    timeout: Duration,
+) -> anyhow::Result<Option<Outcome>> {
     let mut lockfile = Command::new("cargo");
     lockfile.arg(format!("+{LOCKFILE_TOOLCHAIN}"));
     lockfile.arg("generate-lockfile");
-    match run_step(lockfile, &crate_dir, "generate-lockfile", timeout)? {
-        Step::TimedOut => return Ok((timeout_outcome(timeout), Duration::ZERO)),
-        Step::Failed(stderr) => return Ok((classify_lockfile_failure(&stderr), Duration::ZERO)),
-        Step::Succeeded => {}
-    }
+    Ok(
+        match run_step(lockfile, crate_dir, "generate-lockfile", timeout)? {
+            Step::Succeeded => None,
+            Step::TimedOut => Some(timeout_outcome(timeout)),
+            Step::Failed(stderr) => Some(classify_lockfile_failure(&stderr)),
+        },
+    )
+}
 
+/// Step 5: `cargo check` with the toolchain under test. Returns the outcome
+/// and how long the check ran.
+///
+/// `target_dir` lets several checks share build output, so a dependency
+/// that many crates use is checked once per job instead of once per crate.
+pub(crate) fn cargo_check(
+    crate_dir: &Path,
+    toolchain: &str,
+    target: &TargetTriple,
+    target_dir: Option<&Path>,
+    timeout: Duration,
+) -> anyhow::Result<(Outcome, Duration)> {
     let mut cargo_check = Command::new("cargo");
     cargo_check
         .arg(format!("+{toolchain}"))
-        .args(["check", "--locked", "--target", target])
+        .args(["check", "--locked", "--target", target.as_str()])
         // The declared rust-version is recorded separately; the question
         // here is whether the code really compiles.
         .arg("--ignore-rust-version");
+    if let Some(dir) = target_dir {
+        cargo_check.arg("--target-dir").arg(dir);
+    }
     let started = Instant::now();
-    let step = run_step(cargo_check, &crate_dir, "cargo-check", timeout)?;
+    let step = run_step(cargo_check, crate_dir, "cargo-check", timeout)?;
     let duration = started.elapsed();
     let outcome = match step {
         Step::Succeeded => Outcome::Pass,
@@ -290,7 +338,7 @@ fn timeout_outcome(timeout: Duration) -> Outcome {
     }
 }
 
-fn write_probe_crate(spec: &ProbeSpec, dir: &Path) -> anyhow::Result<()> {
+pub(crate) fn write_probe_crate(spec: &ProbeSpec, dir: &Path) -> anyhow::Result<()> {
     let write = |relative: &str, contents: &str| -> anyhow::Result<()> {
         let path = dir.join(relative);
         if let Some(parent) = path.parent() {
@@ -374,7 +422,13 @@ fn run_step(
     }
 }
 
-fn unix_now() -> anyhow::Result<u64> {
+/// A duration in whole milliseconds, as results record it.
+pub(crate) fn duration_ms(duration: Duration) -> u64 {
+    // Saturates after 584 million years.
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+pub(crate) fn unix_now() -> anyhow::Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("the system clock is set before 1970")?
@@ -382,10 +436,10 @@ fn unix_now() -> anyhow::Result<u64> {
 }
 
 /// A fresh temporary directory, deleted when dropped.
-struct WorkDir(PathBuf);
+pub(crate) struct WorkDir(PathBuf);
 
 impl WorkDir {
-    fn create() -> anyhow::Result<Self> {
+    pub(crate) fn create() -> anyhow::Result<Self> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.subsec_nanos());
@@ -396,7 +450,7 @@ impl WorkDir {
         Ok(WorkDir(path))
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
