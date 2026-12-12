@@ -13,11 +13,13 @@ Cargo's Rust-version-aware resolver (`incompatible-rust-versions = "fallback"`).
 difference shows whether an old-compiler build failure can be fixed by configuration
 alone, or whether you really have to downgrade.
 
-> **Status: early development (milestone M4).** `tierwatch targets` builds the target
-> catalog, `tierwatch probe` runs one build check, a weekly workflow checks all 50 crates
-> on every target and toolchain and saves one dated results file, and `tierwatch site`
-> renders the results as a static site that the same workflow publishes to GitHub Pages.
-> See [Roadmap](#roadmap).
+**Results: <https://romunac.github.io/tierwatch/>**, refreshed every Monday.
+
+> **Status: early development (milestones M0 to M4 done).** `tierwatch targets` builds
+> the target catalog, `tierwatch probe` runs one build check, a weekly workflow checks all
+> 50 crates on every target and toolchain and saves one dated results file, and
+> `tierwatch site` renders the results as a static site that the same workflow publishes
+> to GitHub Pages. See [Roadmap](#roadmap).
 
 ## Why
 
@@ -226,19 +228,45 @@ minutes and uses about 60 runner minutes, roughly 260 a month, well inside the 2
 minutes a month of a private repository on the Free plan. Public repositories use
 standard runners for free. Each job's check step stops after 130 minutes, so a run that
 goes wrong cannot use up the month.
+
 ### The site
 
 `tierwatch site` renders one results file and `targets.json` as plain HTML, with no
 JavaScript and no template engine: the pages are built in Rust in
 [`tierwatch-core/src/site.rs`](crates/tierwatch-core/src/site.rs), with one style sheet.
 
-- **The front page** has one row per tracked target: its tier, standard library and host
-  tools, and for each toolchain how many of the 50 crates build. The QNX targets follow
-  with their metadata only.
+- **The front page** opens with what changed since the previous run, then has one row
+  per tracked target: its tier, standard library and host tools, and for each toolchain
+  how many of the 50 crates build. The QNX targets follow with their metadata only.
 - **One page per build target** has a crate × toolchain grid, grouped as in
-  `config/crates.toml`, an "Oldest passing" column, and the first compiler error of every
-  cell that is not a plain build.
+  `config/crates.toml`, an "Oldest passing" column, and for every cell that is not a
+  plain build the first compiler error and its likely cause.
+- **The crate list and one page per crate** answer the other question: on which targets
+  and compilers does this crate build. Failing cells link to their error.
 - **`data/`** holds the results file and `targets.json` exactly as the run wrote them.
+
+**Changes since the previous run.** Given a directory, `tierwatch site` compares the
+newest results file with the one before it (or with the file named by `--previous`) and
+lists every crate and toolchain that went from building to failing or back, and the
+crates checked at a new release. Only cells with a definite verdict in both runs count,
+so a timeout never looks like a regression. The weekly workflow renders from the `data`
+branch, which holds every earlier results file.
+
+**Likely causes.** Each failure is matched against a few common patterns, by
+[`tierwatch-core/src/diagnose.rs`](crates/tierwatch-core/src/diagnose.rs), and the site
+says in plain words what the error most likely means:
+
+| Pattern in the first error | Likely cause |
+| --- | --- |
+| A missing atomic method such as `fetch_add`, or a missing `AtomicU64` or `alloc::sync` | The target has no atomic compare-and-swap |
+| `E0658`, `E0554` or "is currently unstable" | A feature this compiler has not stabilised yet |
+| `failed to parse manifest` | The old Cargo cannot read a `Cargo.toml` in the build |
+| A `resolve-error` result | No dependency versions fit |
+
+When a crate fails in both modes and declares a `rust-version` newer than the toolchain,
+the site says the failure is expected. Otherwise it says whether the crate builds on the
+other targets with the same compiler, which separates target trouble from compiler
+trouble. The raw error is always shown next to the hint.
 
 Each cell combines the two resolve modes into one verdict:
 
@@ -275,7 +303,7 @@ tierwatch/
 │   └── tierwatch/          # command-line tool: processes, HTTP, files
 ├── tests/fixtures/         # saved rustc output, the catalog it produces, a saved index file
 └── .github/
-    ├── workflows/ci.yml    # fmt, clippy and tests on every pull request
+    ├── workflows/ci.yml    # fmt, clippy, rustdoc and tests on every pull request
     ├── workflows/refresh.yml  # the weekly matrix, the site and its deploy
     └── ISSUE_TEMPLATE/     # "wrong result" and "add a target or crate"
 ```
@@ -337,7 +365,8 @@ target/release/tierwatch merge
 
 `merge` writes `results/<today>.json` and lists every check that no job file covers.
 
-To render the site from the newest file in `results/` and open it in a browser:
+To render the site from the newest file in `results/`, with the changes since the file
+before it, and open it in a browser:
 
 ```sh
 target/release/tierwatch targets --from tests/fixtures/rustc   # or live, as above
@@ -356,8 +385,8 @@ rendering again.
 | M1 Target catalog (done) | `tierwatch targets` writes `targets.json` from a pinned nightly, with stable availability per toolchain |
 | M2 One build check (done) | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
 | M3 The matrix (done) | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
-| **M4 The site** (built; live once Pages is on) | GitHub Pages shows a target table and a crate × toolchain grid per target |
-| M5 Launch | A short write-up of the first results, and good first issues for new contributors |
+| M4 The site (done) | GitHub Pages shows a target table and a crate × toolchain grid per target |
+| **M5 Launch** (next) | A short write-up of the first results, and good first issues for new contributors |
 
 ## Contributing
 

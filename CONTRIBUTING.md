@@ -24,12 +24,13 @@ cargo run -p tierwatch -- --help
 
 ## Before you open a pull request
 
-CI runs these three commands, so run them locally first:
+CI runs these commands, so run them locally first:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc -p tierwatch-core --no-deps
 ```
 
 The workspace turns on `clippy::pedantic` and warns on missing docs, and CI treats
@@ -42,6 +43,14 @@ warnings as errors.
 - `crates/tierwatch` is the command-line tool. It does the I/O and calls into the core.
 
 Split a module into its own crate only when it grows past about 500 lines.
+
+## Explaining a new kind of failure
+
+If the site shows the same kind of compiler error for several crates with no "Likely
+cause", teach `crates/tierwatch-core/src/diagnose.rs` the pattern: add a `Cause` or
+extend a match, write its plain-language explanation, and add a test with the real error
+line from the results file. Match on the error code and stable wording, not on a crate
+name, and keep the hint honest: it is shown next to the raw error, never instead of it.
 
 ## Changing the JSON format
 
