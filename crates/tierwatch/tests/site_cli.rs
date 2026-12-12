@@ -103,9 +103,21 @@ fn site_renders_every_page_and_copies_the_data() {
     fs::create_dir_all(&results_dir).unwrap();
     let json = serde_json::to_string(&results()).unwrap();
     fs::write(results_dir.join("2026-12-11.json"), &json).unwrap();
-    // An older run in the same directory must be ignored.
+    // An older run in the same directory is the one to compare with: it
+    // checked heapless 0.9.3, which failed on x86_64 Linux in both modes.
     let mut older = results();
     older.date = "2026-12-04".into();
+    older.crates[0].version = "0.9.3".into();
+    for result in &mut older.results {
+        result.crate_version = "0.9.3".into();
+        if result.target == "x86_64-unknown-linux-gnu" {
+            result.outcome = Outcome::CompileError {
+                first_error: "error[E0658]: use of unstable library feature".into(),
+            };
+        }
+    }
+    // A run older still is not used.
+    fs::write(results_dir.join("2026-11-27.json"), "not json").unwrap();
     fs::write(
         results_dir.join("2026-12-04.json"),
         serde_json::to_string(&older).unwrap(),
@@ -131,7 +143,8 @@ fn site_renders_every_page_and_copies_the_data() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
         format!(
-            "wrote 15 pages for the run of 2026-12-11 to {}",
+            "wrote 15 pages for the run of 2026-12-11 to {}; \
+             since 2026-12-04: 0 newly failing, 1 newly building",
             out.display()
         )
     );
@@ -143,6 +156,14 @@ fn site_renders_every_page_and_copies_the_data() {
     // The QNX targets are listed for their metadata only.
     assert!(index.contains("aarch64-unknown-qnx"));
     assert!(index.contains(r#"<td class="v-builds">1 of 1 build</td>"#));
+    assert!(index.contains("Changes since <time datetime=\"2026-12-04\">"));
+    assert!(
+        index.contains(
+            r#"<li><a href="crates/heapless.html">heapless</a> 0.9.4 on Rust 1.88 now builds on <a href="targets/x86_64-unknown-linux-gnu.html">x86_64-unknown-linux-gnu</a> (last run checked 0.9.3).</li>"#
+        ),
+        "{index}"
+    );
+    assert!(index.contains("heapless</a> 0.9.3 → 0.9.4"));
 
     for target in BUILD_TARGETS {
         assert!(
@@ -207,5 +228,59 @@ fn site_reports_a_missing_catalog() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("nope.json"));
     assert!(!dir.join("site").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn site_warns_but_publishes_when_the_earlier_run_cannot_be_compared() {
+    let dir = scratch_dir("site-bad-previous");
+    let results_dir = dir.join("results");
+    fs::create_dir_all(&results_dir).unwrap();
+    fs::write(
+        results_dir.join("2026-12-11.json"),
+        serde_json::to_string(&results()).unwrap(),
+    )
+    .unwrap();
+    let mut older = results();
+    older.date = "2026-12-04".into();
+    older.format = 2;
+    fs::write(
+        results_dir.join("2026-12-04.json"),
+        serde_json::to_string(&older).unwrap(),
+    )
+    .unwrap();
+    let targets = repo_root().join("tests/fixtures/targets.json");
+    let out = dir.join("site");
+    let output = tierwatch(&[
+        "site",
+        "--results",
+        results_dir.to_str().unwrap(),
+        "--targets",
+        targets.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("warning: not listing changes"), "{stderr}");
+    assert!(stderr.contains("results format 2"), "{stderr}");
+    let index = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(!index.contains("Changes since"));
+
+    // Named with --previous, the same file is an error.
+    let output = tierwatch(&[
+        "site",
+        "--results",
+        results_dir.join("2026-12-11.json").to_str().unwrap(),
+        "--previous",
+        results_dir.join("2026-12-04.json").to_str().unwrap(),
+        "--targets",
+        targets.to_str().unwrap(),
+        "--out",
+        dir.join("site-2").to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("results format 2"));
+    assert!(!dir.join("site-2").exists());
     fs::remove_dir_all(&dir).unwrap();
 }

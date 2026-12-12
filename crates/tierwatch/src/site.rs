@@ -1,12 +1,13 @@
 //! `tierwatch site`: renders the static site from one results file and the
-//! target catalog.
+//! target catalog, with the changes since an earlier results file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use tierwatch_core::catalog::TargetCatalog;
-use tierwatch_core::matrix::ResultsFile;
+use tierwatch_core::compare::compare;
+use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
 use tierwatch_core::site::{CATALOG_FILE, DATA_DIR, render, results_file_name};
 use tierwatch_core::timestamp::is_iso_date;
 
@@ -16,9 +17,14 @@ use crate::files::read_json;
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct SiteArgs {
     /// A results file, or a directory of them; from a directory the newest
-    /// <YYYY-MM-DD>.json is used
+    /// <YYYY-MM-DD>.json is used, and the one before it for "Changes since"
     #[arg(long, value_name = "PATH", default_value = "results")]
     pub results: PathBuf,
+
+    /// An earlier results file to list the changes since; overrides the one
+    /// picked from a --results directory
+    #[arg(long, value_name = "FILE")]
+    pub previous: Option<PathBuf>,
 
     /// The target catalog, as written by `tierwatch targets`
     #[arg(long, value_name = "FILE", default_value = "targets.json")]
@@ -37,7 +43,7 @@ pub struct SiteArgs {
 /// Fails if an input is missing or invalid, if the output directory already
 /// holds files, or if a file cannot be written.
 pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
-    let results_path = newest_results_file(&args.results)?;
+    let (results_path, older) = results_files(&args.results)?;
     let results: ResultsFile = read_json(&results_path)?;
     // The date names files on the site, so it must be a plain date.
     if !is_iso_date(&results.date) {
@@ -48,7 +54,23 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
         );
     }
     let catalog: TargetCatalog = read_json(&args.targets)?;
-    let pages = render(&results, &catalog)
+    // A file named with --previous must work. One picked from the results
+    // directory only adds a section, so a problem with it is a warning: the
+    // weekly site still goes out, for example in the first week after a
+    // results format change.
+    let previous = match (&args.previous, &older) {
+        (Some(path), _) => Some(read_previous(path, &results)?),
+        (None, Some(path)) => match read_previous(path, &results) {
+            Ok(previous) => Some(previous),
+            Err(error) => {
+                eprintln!("tierwatch: warning: not listing changes: {error:#}");
+                None
+            }
+        },
+        (None, None) => None,
+    };
+    let changes = previous.map(|previous| compare(&previous, &results));
+    let pages = render(&results, changes.as_ref(), &catalog)
         .with_context(|| format!("rendering {}", results_path.display()))?;
 
     prepare_out_dir(&args.out)?;
@@ -61,35 +83,67 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
     copy_file(&results_path, &data.join(results_file_name(&results)))?;
     copy_file(&args.targets, &data.join(CATALOG_FILE))?;
 
+    let since = changes.as_ref().map_or_else(String::new, |changes| {
+        format!(
+            "; since {}: {} newly failing, {} newly building",
+            changes.previous_date,
+            changes.newly_failing.len(),
+            changes.newly_building.len()
+        )
+    });
     Ok(format!(
-        "wrote {} pages for the run of {} to {}",
+        "wrote {} pages for the run of {} to {}{since}",
         pages.len(),
         results.date,
         args.out.display()
     ))
 }
 
-/// The file itself, or the newest `<YYYY-MM-DD>.json` in a directory.
-fn newest_results_file(path: &Path) -> anyhow::Result<PathBuf> {
-    if !path.is_dir() {
-        return Ok(path.to_owned());
+/// Reads the earlier results file, refusing one the current run cannot be
+/// compared with because it uses another format or is not earlier.
+fn read_previous(path: &Path, current: &ResultsFile) -> anyhow::Result<ResultsFile> {
+    let previous: ResultsFile = read_json(path)?;
+    if previous.format != RESULTS_FORMAT {
+        bail!(
+            "{} has results format {}, but this tierwatch compares format {} only",
+            path.display(),
+            previous.format,
+            RESULTS_FORMAT
+        );
     }
-    let mut newest: Option<(String, PathBuf)> = None;
+    if !is_iso_date(&previous.date) || previous.date >= current.date {
+        bail!(
+            "{} is from {:?}, which is not earlier than the run of {}",
+            path.display(),
+            previous.date,
+            current.date
+        );
+    }
+    Ok(previous)
+}
+
+/// The file itself, or the newest `<YYYY-MM-DD>.json` in a directory and,
+/// if there is one, the newest before it.
+fn results_files(path: &Path) -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
+    if !path.is_dir() {
+        return Ok((path.to_owned(), None));
+    }
+    let mut dated: Vec<(String, PathBuf)> = Vec::new();
     for entry in fs::read_dir(path).with_context(|| format!("could not read {}", path.display()))? {
         let entry = entry.with_context(|| format!("could not read {}", path.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(date) = name.strip_suffix(".json") else {
-            continue;
-        };
-        // ISO dates sort the same as text, so the largest name is the newest.
-        if is_iso_date(date) && newest.as_ref().is_none_or(|(best, _)| date > best.as_str()) {
-            newest = Some((date.to_owned(), entry.path()));
+        if let Some(date) = name.strip_suffix(".json") {
+            if is_iso_date(date) {
+                dated.push((date.to_owned(), entry.path()));
+            }
         }
     }
-    match newest {
-        Some((_, file)) => Ok(file),
-        None => bail!("{} holds no <YYYY-MM-DD>.json results file", path.display()),
-    }
+    // ISO dates sort the same as text, so the largest name is the newest.
+    dated.sort();
+    let Some((_, newest)) = dated.pop() else {
+        bail!("{} holds no <YYYY-MM-DD>.json results file", path.display());
+    };
+    Ok((newest, dated.pop().map(|(_, file)| file)))
 }
 
 /// Creates the output directory, refusing one that already holds files so
@@ -128,7 +182,7 @@ mod tests {
     use crate::probe::WorkDir;
 
     #[test]
-    fn a_directory_gives_its_newest_results_file() {
+    fn a_directory_gives_its_newest_results_file_and_the_one_before() {
         let dir = WorkDir::create().unwrap();
         for name in [
             "2026-12-07.json",
@@ -138,22 +192,31 @@ mod tests {
         ] {
             fs::write(dir.path().join(name), "{}").unwrap();
         }
-        let newest = newest_results_file(dir.path()).unwrap();
+        let (newest, previous) = results_files(dir.path()).unwrap();
         assert_eq!(newest, dir.path().join("2026-12-14.json"));
+        assert_eq!(previous, Some(dir.path().join("2026-12-07.json")));
 
         let file = dir.path().join("2026-12-07.json");
-        assert_eq!(newest_results_file(&file).unwrap(), file);
+        assert_eq!(results_files(&file).unwrap(), (file, None));
     }
 
     #[test]
     fn a_directory_without_results_is_an_error() {
         let dir = WorkDir::create().unwrap();
         fs::write(dir.path().join("latest.json"), "{}").unwrap();
-        let error = newest_results_file(dir.path()).unwrap_err();
+        let error = results_files(dir.path()).unwrap_err();
         assert!(
             error.to_string().contains("no <YYYY-MM-DD>.json"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_lone_results_file_has_nothing_to_compare_with() {
+        let dir = WorkDir::create().unwrap();
+        fs::write(dir.path().join("2026-12-14.json"), "{}").unwrap();
+        let (_, previous) = results_files(dir.path()).unwrap();
+        assert_eq!(previous, None);
     }
 
     #[test]

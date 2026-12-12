@@ -12,6 +12,7 @@ use std::fmt;
 use std::fmt::Write as _;
 
 use crate::catalog::{CatalogEntry, TargetCatalog, Tracking};
+use crate::compare::{CellChange, Comparison};
 use crate::diagnose::{Cause, Diagnosis};
 use crate::matrix::{PinnedCrate, ResultsFile};
 use crate::{Outcome, ProbeResult, ResolveMode};
@@ -293,12 +294,12 @@ pub fn results_file_name(results: &ResultsFile) -> String {
 }
 
 /// Results looked up by crate, target, toolchain and mode.
-struct Lookup<'a> {
+pub(crate) struct Lookup<'a> {
     by_key: HashMap<(&'a str, &'a str, &'a str, ResolveMode), &'a ProbeResult>,
 }
 
 impl<'a> Lookup<'a> {
-    fn new(results: &'a ResultsFile) -> Self {
+    pub(crate) fn new(results: &'a ResultsFile) -> Self {
         let by_key = results
             .results
             .iter()
@@ -327,7 +328,7 @@ impl<'a> Lookup<'a> {
         self.by_key.get(&(krate, target, toolchain, mode)).copied()
     }
 
-    fn verdict(&self, krate: &str, target: &str, toolchain: &str) -> Verdict {
+    pub(crate) fn verdict(&self, krate: &str, target: &str, toolchain: &str) -> Verdict {
         let outcome = |mode| self.get(krate, target, toolchain, mode).map(|r| &r.outcome);
         Verdict::of(
             outcome(ResolveMode::Latest),
@@ -339,10 +340,17 @@ impl<'a> Lookup<'a> {
 /// Renders every page of the site, the style sheet included. The raw JSON
 /// files that the pages link to under [`DATA_DIR`] are the caller's to copy.
 ///
+/// With `changes`, the front page also lists what changed since an earlier
+/// run, as [`compare`](crate::compare::compare) found it.
+///
 /// # Errors
 ///
-/// Fails if a build target's name cannot be a file name.
-pub fn render(results: &ResultsFile, catalog: &TargetCatalog) -> Result<Vec<Page>, SiteError> {
+/// Fails if a build target's or crate's name cannot be a file name.
+pub fn render(
+    results: &ResultsFile,
+    changes: Option<&Comparison>,
+    catalog: &TargetCatalog,
+) -> Result<Vec<Page>, SiteError> {
     let lookup = Lookup::new(results);
     let entries: HashMap<&str, &CatalogEntry> = catalog
         .targets
@@ -353,7 +361,7 @@ pub fn render(results: &ResultsFile, catalog: &TargetCatalog) -> Result<Vec<Page
     let mut pages = vec![
         Page {
             path: "index.html".to_owned(),
-            contents: render_index(results, catalog, &entries, &lookup)?,
+            contents: render_index(results, changes, catalog, &entries, &lookup)?,
         },
         Page {
             path: STYLE_SHEET_PATH.to_owned(),
@@ -516,6 +524,7 @@ fn build_summary_cell(
 
 fn render_index(
     results: &ResultsFile,
+    changes: Option<&Comparison>,
     catalog: &TargetCatalog,
     entries: &HashMap<&str, &CatalogEntry>,
     lookup: &Lookup<'_>,
@@ -547,6 +556,9 @@ fn render_index(
     }
     body.push_str("</p>\n");
 
+    if let Some(changes) = changes {
+        body.push_str(&changes_html(results, changes)?);
+    }
     body.push_str(&targets_table(results, catalog, entries, lookup)?);
     push!(
         body,
@@ -573,6 +585,103 @@ fn render_index(
         "",
         results,
         &body,
+    ))
+}
+
+/// The "Changes since" section of the front page.
+fn changes_html(results: &ResultsFile, changes: &Comparison) -> Result<String, SiteError> {
+    let date = escape(&changes.previous_date);
+    let mut out =
+        format!("<h2 id=\"changes\">Changes since <time datetime=\"{date}\">{date}</time></h2>\n");
+    if changes.newly_failing.is_empty() && changes.newly_building.is_empty() {
+        push!(
+            out,
+            "<p>No crate went from building to failing, or back, on any target and toolchain \
+             that both runs checked.</p>\n"
+        );
+    }
+    for (cells, heading, verb) in [
+        (&changes.newly_failing, "Newly failing", "fails"),
+        (&changes.newly_building, "Newly building", "builds"),
+    ] {
+        if cells.is_empty() {
+            continue;
+        }
+        push!(out, "<h3>{heading}</h3>\n<ul class=\"changes\">\n");
+        for group in group_changes(cells) {
+            out.push_str(&change_item(results, changes, &group, verb)?);
+        }
+        out.push_str("</ul>\n");
+    }
+    if !changes.new_versions.is_empty() {
+        out.push_str("<h3>New releases checked</h3>\n<ul class=\"changes\">\n");
+        for version in &changes.new_versions {
+            push!(
+                out,
+                "<li><a href=\"{page}\">{name}</a> {before} → {after}</li>\n",
+                page = crate_page_path(&version.crate_name)?,
+                name = escape(&version.crate_name),
+                before = escape(&version.before),
+                after = escape(&version.after),
+            );
+        }
+        out.push_str("</ul>\n");
+    }
+    Ok(out)
+}
+
+/// Groups changed cells by crate and toolchain, keeping their order.
+fn group_changes(cells: &[CellChange]) -> Vec<Vec<&CellChange>> {
+    let mut groups: Vec<Vec<&CellChange>> = Vec::new();
+    for cell in cells {
+        match groups
+            .iter_mut()
+            .find(|g| g[0].crate_name == cell.crate_name && g[0].toolchain == cell.toolchain)
+        {
+            Some(group) => group.push(cell),
+            None => groups.push(vec![cell]),
+        }
+    }
+    groups
+}
+
+/// One crate and toolchain's changed cells as a list item.
+fn change_item(
+    results: &ResultsFile,
+    changes: &Comparison,
+    group: &[&CellChange],
+    verb: &str,
+) -> Result<String, SiteError> {
+    let first = group[0];
+    let version = results
+        .crates
+        .iter()
+        .find(|c| c.name == first.crate_name)
+        .map_or_else(String::new, |c| format!(" {}", escape(&c.version)));
+    let was = changes
+        .previous_version(&first.crate_name)
+        .map_or_else(String::new, |v| {
+            format!(" (last run checked {})", escape(v))
+        });
+    let targets = if group.len() == results.targets.len() {
+        format!("all {} build targets", group.len())
+    } else {
+        let mut names = Vec::with_capacity(group.len());
+        for cell in group {
+            names.push(format!(
+                "<a href=\"{}\">{}</a>",
+                target_page_path(&cell.target)?,
+                escape(&cell.target)
+            ));
+        }
+        names.join(", ")
+    };
+    Ok(format!(
+        "<li><a href=\"{page}\">{name}</a>{version} on Rust {toolchain} now {verb} on \
+         {targets}{was}.</li>\n",
+        page = crate_page_path(&first.crate_name)?,
+        name = escape(&first.crate_name),
+        toolchain = escape(&first.toolchain),
     ))
 }
 
@@ -1422,7 +1531,7 @@ mod tests {
 
     #[test]
     fn site_has_an_index_a_style_sheet_and_a_page_per_build_target() {
-        let pages = render(&results(), &catalog()).unwrap();
+        let pages = render(&results(), None, &catalog()).unwrap();
         let paths: Vec<&str> = pages.iter().map(|p| p.path.as_str()).collect();
         assert_eq!(
             paths,
@@ -1448,7 +1557,7 @@ mod tests {
 
     #[test]
     fn index_summarises_each_target_and_toolchain() {
-        let pages = render(&results(), &catalog()).unwrap();
+        let pages = render(&results(), None, &catalog()).unwrap();
         let index = page(&pages, "index.html");
         assert!(
             index.contains(r#"<a href="targets/thumbv6m-none-eabi.html">thumbv6m-none-eabi</a>"#)
@@ -1474,7 +1583,7 @@ mod tests {
 
     #[test]
     fn target_page_has_a_grouped_crate_grid_and_failure_details() {
-        let pages = render(&results(), &catalog()).unwrap();
+        let pages = render(&results(), None, &catalog()).unwrap();
         let target = page(&pages, "targets/thumbv6m-none-eabi.html");
         assert!(target.contains(r#"href="../style.css""#));
         assert!(
@@ -1507,7 +1616,7 @@ mod tests {
         for result in &mut results.results {
             result.declared_rust_version = Some("1.90".into());
         }
-        let pages = render(&results, &catalog()).unwrap();
+        let pages = render(&results, None, &catalog()).unwrap();
         let target = page(&pages, "targets/thumbv6m-none-eabi.html");
         // bytes fails in both modes on 1.88 and declares 1.90.
         let bytes = target
@@ -1547,7 +1656,7 @@ mod tests {
             pass.target = other.into();
             results.results.push(pass);
         }
-        let pages = render(&results, &catalog()).unwrap();
+        let pages = render(&results, None, &catalog()).unwrap();
         let target = page(&pages, "targets/thumbv6m-none-eabi.html");
         assert!(
             target.contains(
@@ -1560,7 +1669,7 @@ mod tests {
 
     #[test]
     fn crate_list_counts_targets_per_toolchain() {
-        let pages = render(&results(), &catalog()).unwrap();
+        let pages = render(&results(), None, &catalog()).unwrap();
         let list = page(&pages, CRATES_PAGE_PATH);
         assert!(list.contains(r#"<a href="crates/bytes.html">bytes</a>"#));
         assert!(
@@ -1582,7 +1691,7 @@ mod tests {
 
     #[test]
     fn crate_page_has_a_target_by_toolchain_grid() {
-        let pages = render(&results(), &catalog()).unwrap();
+        let pages = render(&results(), None, &catalog()).unwrap();
         let bytes = page(&pages, "crates/bytes.html");
         assert!(bytes.contains("<h1>bytes 1.0.0</h1>"));
         assert!(bytes.contains(r#"<a href="../crates.html">All crates</a>"#));
@@ -1601,10 +1710,45 @@ mod tests {
     }
 
     #[test]
+    fn index_lists_changes_since_the_earlier_run() {
+        let mut previous = results();
+        previous.date = "2026-12-04".into();
+        // bytes built on 1.88 last week; fixed was checked at 0.9.
+        for result in &mut previous.results {
+            if result.crate_name == "bytes" {
+                result.outcome = Outcome::Pass;
+            }
+        }
+        previous.crates[1].version = "0.9.0".into();
+        let current = results();
+        let changes = crate::compare::compare(&previous, &current);
+        let pages = render(&current, Some(&changes), &catalog()).unwrap();
+        let index = page(&pages, "index.html");
+        assert!(index.contains(
+            r#"<h2 id="changes">Changes since <time datetime="2026-12-04">2026-12-04</time></h2>"#
+        ));
+        // One build target, so "all" of them.
+        assert!(
+            index.contains(
+                r#"<h3>Newly failing</h3>
+<ul class="changes">
+<li><a href="crates/bytes.html">bytes</a> 1.0.0 on Rust 1.88 now fails on all 1 build targets.</li>"#
+            ),
+            "{index}"
+        );
+        assert!(!index.contains("Newly building"));
+        assert!(index.contains(r#"<li><a href="crates/fixed.html">fixed</a> 0.9.0 → 1.0.0</li>"#));
+
+        let quiet = crate::compare::compare(&current, &current);
+        let pages = render(&current, Some(&quiet), &catalog()).unwrap();
+        assert!(page(&pages, "index.html").contains("No crate went from building to failing"));
+    }
+
+    #[test]
     fn a_bad_crate_name_is_refused() {
         let mut results = results();
         results.crates[0].name = "../evil".into();
-        let error = render(&results, &catalog()).unwrap_err();
+        let error = render(&results, None, &catalog()).unwrap_err();
         assert!(error.to_string().contains("crate \"../evil\""), "{error}");
     }
 
@@ -1612,7 +1756,7 @@ mod tests {
     fn a_bad_target_name_is_refused() {
         let mut results = results();
         results.targets = vec!["../evil".into()];
-        let error = render(&results, &catalog()).unwrap_err();
+        let error = render(&results, None, &catalog()).unwrap_err();
         assert!(error.to_string().contains("../evil"));
     }
 }

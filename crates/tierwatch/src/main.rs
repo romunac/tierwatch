@@ -138,6 +138,7 @@ mod tests {
             parse(&["site"]).unwrap().step,
             Step::Site(site::SiteArgs {
                 results: PathBuf::from("results"),
+                previous: None,
                 targets: PathBuf::from("targets.json"),
                 out: PathBuf::from("site"),
             })
