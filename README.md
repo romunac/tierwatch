@@ -15,11 +15,35 @@ alone, or whether you really have to downgrade.
 
 **Results: <https://romunac.github.io/tierwatch/>**, refreshed every Monday.
 
-> **Status: early development (milestones M0 to M4 done).** `tierwatch targets` builds
+> **Status: early development (milestones M0 to M4 done, first results below).** `tierwatch targets` builds
 > the target catalog, `tierwatch probe` runs one build check, a weekly workflow checks all
 > 50 crates on every target and toolchain and saves one dated results file, and
 > `tierwatch site` renders the results as a static site that the same workflow publishes
 > to GitHub Pages. See [Roadmap](#roadmap).
+
+## First results
+
+The first full run, on 11 December 2026, checked 50 crates on 11 targets with Rust 1.100,
+1.96, 1.92 and 1.88: 4,278 of 4,400 checks passed. A second run on 12 December gave the
+same results.
+
+- **45 of the 50 crates build on every target with every one of the four compilers.**
+- **Two targets lack atomic compare-and-swap.** `bytes` and `prost` (which depends on
+  `bytes`) fail on `thumbv6m-none-eabi` and `riscv32imc-unknown-none-elf` with every
+  compiler, because they call atomic methods those targets do not have.
+- **Two crates need a newer compiler than 1.92.** The newest `lock_api` (0.5.0) declares
+  Rust 1.95 and `fixed` (1.31.0) declares 1.93; both fail on 1.92 and 1.88, as their
+  declared `rust-version` says they will.
+- **One crate declares a newer compiler than most targets need.**
+  `aes` 0.9.4 declares Rust 1.89, yet builds on 1.88 on 10 of the 11 targets; only
+  x86_64 Linux fails, where it uses the `vaes` target feature that 1.88 has not
+  stabilised.
+- **Cargo's Rust-version-aware resolver changed no result.** Every failure happens in the
+  same place with the newest dependencies and with `fallback`, so none of them can be
+  fixed by resolver configuration alone.
+
+The full grid, with the first error and its likely cause for each failure, is on
+<https://romunac.github.io/tierwatch/>.
 
 ## Why
 
@@ -40,7 +64,7 @@ spread across several places:
 tierwatch puts per-target facts and per-crate builds on pinned compilers in one place,
 and links to these sources rather than replacing them.
 
-## Planned scope for version 1
+## Scope of version 1
 
 - **12 targets:** bare-metal Arm Cortex-M (`thumbv6m`, `thumbv7m`, `thumbv7em`,
   `thumbv8m.main`), RISC-V (`riscv32imc`, `riscv32imac`), `armv7r-none-eabihf`,
@@ -219,15 +243,11 @@ run of the Rust 1.88 job only, so the other three toolchains are missing:
 target, toolchain and mode, in the order of the lists above it.
 
 **Run time and cost.** One job per toolchain, rather than one per target and toolchain
-pair, keeps the run inside the free GitHub Actions minutes of a private repository:
-44 jobs would each repeat the setup and the shared dependency builds. The full Rust 1.88
-job, 1,100 checks, took 7 minutes 49 seconds on a 4-core machine and used under 7 minutes
-of CPU time. GitHub's runners for private repositories have 2 cores, so expect roughly 10
-to 15 minutes per job. The four jobs run side by side, so a run takes about 15 to 20
-minutes and uses about 60 runner minutes, roughly 260 a month, well inside the 2,000 free
-minutes a month of a private repository on the Free plan. Public repositories use
-standard runners for free. Each job's check step stops after 130 minutes, so a run that
-goes wrong cannot use up the month.
+pair, keeps the run small: 44 jobs would each repeat the setup and the shared dependency
+builds. On GitHub's runners each of the four jobs takes about 7 to 9 minutes, and the
+jobs run side by side. Standard runners are free for public repositories; a fork kept
+private uses about 40 runner minutes a week of its plan's included minutes. Each job's
+check step stops after 130 minutes, so a run that goes wrong cannot use up a month.
 
 ### The site
 
@@ -315,7 +335,7 @@ You need Rust 1.85 or newer ([install with rustup](https://rustup.rs/)). `tierwa
 also needs rustup and curl on `PATH`.
 
 ```sh
-git clone <this repository>
+git clone https://github.com/romunac/tierwatch
 cd tierwatch
 cargo build
 cargo test --workspace
@@ -391,7 +411,9 @@ rendering again.
 ## Contributing
 
 Contributions are welcome, especially reports of wrong results and requests for targets or
-crates. See [CONTRIBUTING.md](CONTRIBUTING.md).
+crates. Issues labelled
+[`good first issue`](https://github.com/romunac/tierwatch/labels/good%20first%20issue)
+are small and self-contained. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

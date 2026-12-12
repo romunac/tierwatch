@@ -17,10 +17,34 @@ Open an issue with one of the templates:
 You need Rust 1.85 or newer. Then:
 
 ```sh
+git clone https://github.com/romunac/tierwatch
+cd tierwatch
 cargo build
 cargo test --workspace
 cargo run -p tierwatch -- --help
 ```
+
+You do not need to run the weekly matrix to work on the site or on likely causes. The
+`data` branch holds every real results file, so you can render the site from them with
+no extra toolchains:
+
+```sh
+git fetch origin data
+mkdir -p results
+git archive origin/data results | tar -x
+cargo run -p tierwatch -- targets --from tests/fixtures/rustc --out targets.json
+cargo run -p tierwatch -- site --results results --targets targets.json --out site
+```
+
+Remove `site/` before rendering again; `site` refuses an output directory that already
+holds files.
+
+## Finding something to work on
+
+Issues labelled `good first issue` are small and come with a pointer to the code to
+change. If you want to take one, say so in the issue so two people do not do the same
+work. For anything larger, open an issue to agree on the approach before you write the
+code.
 
 ## Before you open a pull request
 
