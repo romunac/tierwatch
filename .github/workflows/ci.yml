@@ -40,6 +40,19 @@ jobs:
           components: clippy
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  docs:
+    name: rustdoc
+    runs-on: ubuntu-latest
+    env:
+      # Broken intra-doc links and bad HTML in doc comments fail the build.
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      # Only the library: the CLI's doc comments are its --help text, where
+      # placeholders such as <DATE> are meant literally.
+      - run: cargo doc -p tierwatch-core --no-deps --locked
+
   test:
     name: test (${{ matrix.toolchain }})
     runs-on: ubuntu-latest
