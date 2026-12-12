@@ -87,6 +87,7 @@ header.site p { margin: 0; }
 header.site .name { font-weight: 700; font-size: 1.15rem; }
 header.site .name a { color: var(--text); text-decoration: none; }
 header.site .tagline { color: var(--muted); }
+header.site nav { display: flex; gap: 1rem; margin-left: auto; }
 
 h1 { font-size: 1.9rem; line-height: 1.2; margin: 1.5rem 0 0.5rem; overflow-wrap: anywhere; }
 h2 { font-size: 1.35rem; margin: 2rem 0 0.5rem; }

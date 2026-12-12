@@ -131,7 +131,7 @@ fn site_renders_every_page_and_copies_the_data() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
         format!(
-            "wrote 13 pages for the run of 2026-12-11 to {}",
+            "wrote 15 pages for the run of 2026-12-11 to {}",
             out.display()
         )
     );
@@ -154,6 +154,12 @@ fn site_renders_every_page_and_copies_the_data() {
     assert!(thumbv6m.contains("Builds with MSRV-aware resolver"));
     assert!(thumbv6m.contains("no method named `compare_exchange`"));
     assert!(thumbv6m.contains("<td>Rust 1.88 (MSRV-aware)</td>"));
+    assert!(thumbv6m.contains(r#"<a href="../crates/heapless.html">heapless</a>"#));
+    let crate_list = fs::read_to_string(out.join("crates.html")).unwrap();
+    assert!(crate_list.contains(r#"<a href="crates/heapless.html">heapless</a>"#));
+    let heapless = fs::read_to_string(out.join("crates/heapless.html")).unwrap();
+    assert!(heapless.contains(r#"<a href="../targets/thumbv6m-none-eabi.html">"#));
+    assert!(heapless.contains(r#"href="../style.css""#));
     let linux = fs::read_to_string(out.join("targets/x86_64-unknown-linux-gnu.html")).unwrap();
     assert!(linux.contains("<dd>On</dd>"));
     assert!(linux.contains("None: every checked crate builds in both modes."));

@@ -2,7 +2,7 @@
 //! target catalog.
 //!
 //! The pages are built with `format!` rather than a template engine: there
-//! are only two kinds of page, and plain Rust keeps the escaping in one
+//! are only a few kinds of page, and plain Rust keeps the escaping in one
 //! place ([`escape`]) and the build free of extra dependencies. There is no
 //! JavaScript; every page reads the same with scripts off, on a phone and in
 //! a screen reader.
@@ -208,19 +208,20 @@ pub fn oldest_passing<'a>(verdicts: &[(&'a str, Verdict)]) -> Option<(&'a str, V
     oldest
 }
 
-/// A target name that cannot be used as a file name on the site.
+/// A target or crate name that cannot be used as a file name on the site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SiteError {
-    target: String,
+    kind: &'static str,
+    name: String,
 }
 
 impl fmt::Display for SiteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "target {:?} cannot be a page name; target names may hold only \
-             lowercase letters, digits, '.', '_' and '-'",
-            self.target
+            "{} {:?} cannot be a page name; names may hold only \
+             lowercase letters, digits, '.', '_' and '-', and may not start with '.'",
+            self.kind, self.name
         )
     }
 }
@@ -244,6 +245,23 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// `{dir}/{name}.html`, if `name` can never leave its directory.
+fn page_path(kind: &'static str, dir: &str, name: &str) -> Result<String, SiteError> {
+    let safe = !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+    if safe {
+        Ok(format!("{dir}/{name}.html"))
+    } else {
+        Err(SiteError {
+            kind,
+            name: name.to_owned(),
+        })
+    }
+}
+
 /// Path of a target's page, relative to the site's root.
 ///
 /// # Errors
@@ -251,19 +269,22 @@ pub fn escape(text: &str) -> String {
 /// Fails if the triple holds anything but lowercase letters, digits, `.`,
 /// `_` and `-`, or starts with `.`, so it can never leave its directory.
 pub fn target_page_path(triple: &str) -> Result<String, SiteError> {
-    let safe = !triple.is_empty()
-        && !triple.starts_with('.')
-        && triple
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
-    if safe {
-        Ok(format!("targets/{triple}.html"))
-    } else {
-        Err(SiteError {
-            target: triple.to_owned(),
-        })
-    }
+    page_path("target", "targets", triple)
 }
+
+/// Path of a crate's page, relative to the site's root.
+///
+/// # Errors
+///
+/// Fails on the same names as [`target_page_path`]. crates.io treats `-`
+/// and `_` and upper and lower case as the same name, and every crate in
+/// `config/crates.toml` is written in lower case.
+pub fn crate_page_path(name: &str) -> Result<String, SiteError> {
+    page_path("crate", "crates", name)
+}
+
+/// Path of the page that lists every crate.
+pub const CRATES_PAGE_PATH: &str = "crates.html";
 
 /// File name of a results file in [`DATA_DIR`].
 #[must_use]
@@ -347,7 +368,17 @@ pub fn render(results: &ResultsFile, catalog: &TargetCatalog) -> Result<Vec<Page
                 triple,
                 entries.get(triple.as_str()).copied(),
                 &lookup,
-            ),
+            )?,
+        });
+    }
+    pages.push(Page {
+        path: CRATES_PAGE_PATH.to_owned(),
+        contents: render_crate_list(results, &lookup)?,
+    });
+    for krate in &results.crates {
+        pages.push(Page {
+            path: crate_page_path(&krate.name)?,
+            contents: render_crate(results, krate, &lookup)?,
         });
     }
     Ok(pages)
@@ -374,6 +405,7 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 <header class="site">
 <p class="name"><a href="{root}index.html">tierwatch</a></p>
 <p class="tagline">Rust target support and old-compiler builds, checked weekly</p>
+<nav aria-label="Site"><a href="{root}index.html#targets">Targets</a> <a href="{root}{CRATES_PAGE_PATH}">Crates</a></nav>
 </header>
 <main id="main">
 {body}
@@ -669,7 +701,7 @@ fn render_target(
     triple: &str,
     entry: Option<&CatalogEntry>,
     lookup: &Lookup<'_>,
-) -> String {
+) -> Result<String, SiteError> {
     let name = escape(triple);
     let mut body = format!(
         "<p class=\"crumbs\"><a href=\"../index.html#targets\">All targets</a></p>\n<h1>{name}</h1>\n"
@@ -744,7 +776,7 @@ fn render_target(
             );
             group = Some(krate.group.as_str());
         }
-        body.push_str(&crate_row(results, triple, krate, lookup, &mut details));
+        body.push_str(&crate_row(results, triple, krate, lookup, &mut details)?);
     }
     if group.is_some() {
         body.push_str("</tbody>\n");
@@ -762,7 +794,12 @@ fn render_target(
         body.push_str(&details);
         body.push_str("</ul>\n");
     }
-    layout(&format!("{triple} | tierwatch"), "../", results, &body)
+    Ok(layout(
+        &format!("{triple} | tierwatch"),
+        "../",
+        results,
+        &body,
+    ))
 }
 
 fn crate_row(
@@ -771,27 +808,21 @@ fn crate_row(
     krate: &PinnedCrate,
     lookup: &Lookup<'_>,
     details: &mut String,
-) -> String {
+) -> Result<String, SiteError> {
     let name = escape(&krate.name);
     let version = escape(&krate.version);
     let mut row = format!(
-        "<tr><th scope=\"row\"><a href=\"https://crates.io/crates/{name}/{version}\">{name}</a></th>\
+        "<tr><th scope=\"row\"><a href=\"../{page}\">{name}</a></th>\
          <td>{version}</td><td>{declared}</td>",
-        declared = krate
-            .declared_rust_version
-            .as_deref()
-            .map_or_else(|| "None".to_owned(), escape),
+        page = crate_page_path(&krate.name)?,
+        declared = declared_text(krate),
     );
 
     let mut verdicts = Vec::with_capacity(results.toolchains.len());
     for toolchain in &results.toolchains {
         let verdict = lookup.verdict(&krate.name, triple, toolchain);
         verdicts.push((toolchain.as_str(), verdict));
-        let chip = format!(
-            "<span aria-hidden=\"true\">{}</span> {}",
-            verdict.symbol(),
-            verdict.label()
-        );
+        let chip = chip(verdict);
         let needs_detail = !matches!(
             verdict,
             Verdict::Builds | Verdict::NotRun | Verdict::TargetUnavailable
@@ -811,16 +842,20 @@ fn crate_row(
         }
     }
 
-    let oldest = match oldest_passing(&verdicts) {
+    push!(row, "<td>{}</td></tr>\n", oldest_text(&verdicts));
+    Ok(row)
+}
+
+/// The "Oldest passing" cell's text, as escaped HTML.
+fn oldest_text(verdicts: &[(&str, Verdict)]) -> String {
+    match oldest_passing(verdicts) {
         Some((toolchain, Verdict::BuildsWithFallback)) => {
             format!("Rust {} (MSRV-aware)", escape(toolchain))
         }
         Some((toolchain, _)) => format!("Rust {}", escape(toolchain)),
         None if verdicts.iter().any(|(_, v)| v.is_known()) => "None".to_owned(),
         None => "Unknown".to_owned(),
-    };
-    push!(row, "<td>{oldest}</td></tr>\n");
-    row
+    }
 }
 
 fn detail_item(
@@ -931,6 +966,217 @@ fn other_targets_note(
             others.len()
         )
     }
+}
+
+/// A verdict as the content of a grid cell: symbol for the eye, label for
+/// everyone.
+fn chip(verdict: Verdict) -> String {
+    format!(
+        "<span aria-hidden=\"true\">{}</span> {}",
+        verdict.symbol(),
+        verdict.label()
+    )
+}
+
+/// The page that lists every crate with, per toolchain, on how many build
+/// targets it builds.
+fn render_crate_list(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<String, SiteError> {
+    let targets = results.targets.len();
+    let columns = 3 + results.toolchains.len();
+    let mut body = format!(
+        "<h1>Crates</h1>\n\
+         <p class=\"lead\">The {count} crates checked every week, and on how many of the {targets} \
+         build targets each one builds with each compiler. Pick a crate to see every target.</p>\n\
+         <div class=\"table-wrap\" role=\"region\" aria-labelledby=\"crate-list-caption\" tabindex=\"0\">\n\
+         <table class=\"grid\">\n\
+         <caption id=\"crate-list-caption\">Crates and the number of build targets they build on, by toolchain</caption>\n\
+         <thead><tr><th scope=\"col\">Crate</th><th scope=\"col\">Version</th>\
+         <th scope=\"col\">Declared Rust</th>{headers}</tr></thead>\n",
+        count = results.crates.len(),
+        headers = toolchain_headers(&results.toolchains),
+    );
+    let mut group: Option<&str> = None;
+    for krate in &results.crates {
+        if group != Some(krate.group.as_str()) {
+            if group.is_some() {
+                body.push_str("</tbody>\n");
+            }
+            push!(
+                body,
+                "<tbody>\n<tr><th scope=\"rowgroup\" colspan=\"{columns}\" class=\"group\">{}</th></tr>\n",
+                escape(&krate.group)
+            );
+            group = Some(krate.group.as_str());
+        }
+        push!(
+            body,
+            "<tr><th scope=\"row\"><a href=\"{page}\">{name}</a></th><td>{version}</td><td>{declared}</td>",
+            page = crate_page_path(&krate.name)?,
+            name = escape(&krate.name),
+            version = escape(&krate.version),
+            declared = declared_text(krate),
+        );
+        for toolchain in &results.toolchains {
+            let verdicts: Vec<Verdict> = results
+                .targets
+                .iter()
+                .map(|t| lookup.verdict(&krate.name, t, toolchain))
+                .collect();
+            body.push_str(&count_cell(&verdicts, "targets"));
+        }
+        body.push_str("</tr>\n");
+    }
+    if group.is_some() {
+        body.push_str("</tbody>\n");
+    }
+    body.push_str("</table>\n</div>\n");
+    Ok(layout("Crates | tierwatch", "", results, &body))
+}
+
+/// A cell that counts how many of `verdicts` build, coloured by whether all
+/// of them do. `noun` names what is counted, such as "targets".
+fn count_cell(verdicts: &[Verdict], noun: &str) -> String {
+    let total = verdicts.len();
+    let builds = verdicts.iter().filter(|v| v.builds()).count();
+    let known = verdicts.iter().filter(|v| v.is_known()).count();
+    if known == 0 {
+        let verdict = if verdicts.iter().all(|v| *v == Verdict::TargetUnavailable) && total > 0 {
+            Verdict::TargetUnavailable
+        } else if verdicts.iter().all(|v| *v == Verdict::NotRun) {
+            Verdict::NotRun
+        } else {
+            Verdict::Inconclusive
+        };
+        return format!(
+            r#"<td class="{}">{}</td>"#,
+            verdict.css_class(),
+            verdict.label()
+        );
+    }
+    let class = if builds == total {
+        Verdict::Builds.css_class()
+    } else if builds == known {
+        Verdict::Inconclusive.css_class()
+    } else {
+        Verdict::Fails.css_class()
+    };
+    let mut text = format!("{builds} of {total} {noun}");
+    if known < total {
+        push!(text, ", {} open", total - known);
+    }
+    format!(r#"<td class="{class}">{text}</td>"#)
+}
+
+fn declared_text(krate: &PinnedCrate) -> String {
+    krate
+        .declared_rust_version
+        .as_deref()
+        .map_or_else(|| "None".to_owned(), escape)
+}
+
+/// One crate's page: a target x toolchain grid.
+fn render_crate(
+    results: &ResultsFile,
+    krate: &PinnedCrate,
+    lookup: &Lookup<'_>,
+) -> Result<String, SiteError> {
+    let name = escape(&krate.name);
+    let version = escape(&krate.version);
+    let mut body = format!(
+        "<p class=\"crumbs\"><a href=\"../{CRATES_PAGE_PATH}\">All crates</a></p>\n\
+         <h1>{name} {version}</h1>\n\
+         <dl class=\"facts\">\n<dt>Group</dt><dd>{group}</dd>\n\
+         <dt>Declared Rust</dt><dd>{declared}</dd>\n\
+         <dt>Links</dt><dd><a href=\"https://crates.io/crates/{name}/{version}\">crates.io</a>, \
+         <a href=\"https://docs.rs/{name}/{version}\">docs.rs</a></dd>\n</dl>\n",
+        group = escape(&krate.group),
+        declared = declared_text(krate),
+    );
+
+    let mut verdicts_by_target = Vec::with_capacity(results.targets.len());
+    let mut failing = 0;
+    let mut definite = 0;
+    for triple in &results.targets {
+        let verdicts: Vec<(&str, Verdict)> = results
+            .toolchains
+            .iter()
+            .map(|t| (t.as_str(), lookup.verdict(&krate.name, triple, t)))
+            .collect();
+        failing += verdicts
+            .iter()
+            .filter(|(_, v)| *v == Verdict::Fails)
+            .count();
+        definite += verdicts.iter().filter(|(_, v)| v.is_known()).count();
+        verdicts_by_target.push((triple, verdicts));
+    }
+    if definite == 0 {
+        body.push_str("<p>This week's run has no definite result for this crate.</p>\n");
+    } else if failing == 0 {
+        push!(
+            body,
+            "<p>Builds on every checked target and toolchain with a definite result \
+             ({definite} of {}).</p>\n",
+            results.targets.len() * results.toolchains.len()
+        );
+    } else {
+        push!(
+            body,
+            "<p>Fails on {failing} of the {definite} target and toolchain pairs with a definite \
+             result. Pick a failing cell for the compiler error and its likely cause.</p>\n"
+        );
+    }
+
+    push!(
+        body,
+        "<h2 id=\"targets\">Targets</h2>\n\
+         <div class=\"table-wrap\" role=\"region\" aria-labelledby=\"crate-caption\" tabindex=\"0\">\n\
+         <table class=\"grid\">\n\
+         <caption id=\"crate-caption\">Build results of {name} {version} by target and toolchain</caption>\n\
+         <thead><tr><th scope=\"col\">Target</th>{headers}<th scope=\"col\">Oldest passing</th></tr></thead>\n<tbody>\n",
+        headers = toolchain_headers(&results.toolchains),
+    );
+    for (triple, verdicts) in &verdicts_by_target {
+        let page = target_page_path(triple)?;
+        push!(
+            body,
+            "<tr><th scope=\"row\"><a href=\"../{page}\">{}</a></th>",
+            escape(triple)
+        );
+        for &(toolchain, verdict) in verdicts {
+            if matches!(
+                verdict,
+                Verdict::Builds | Verdict::NotRun | Verdict::TargetUnavailable
+            ) {
+                push!(
+                    body,
+                    r#"<td class="{}">{}</td>"#,
+                    verdict.css_class(),
+                    chip(verdict)
+                );
+            } else {
+                push!(
+                    body,
+                    r#"<td class="{}"><a href="../{page}#{id}">{}</a></td>"#,
+                    verdict.css_class(),
+                    chip(verdict),
+                    id = escape(&detail_id(&krate.name, toolchain)),
+                );
+            }
+        }
+        push!(body, "<td>{}</td></tr>\n", oldest_text(verdicts));
+    }
+    body.push_str("</tbody>\n</table>\n</div>\n");
+    push!(
+        body,
+        "<p class=\"note\">Each cell combines both resolve modes; \
+         <a href=\"../index.html#legend\">how to read the results</a>.</p>\n"
+    );
+    Ok(layout(
+        &format!("{} | tierwatch", krate.name),
+        "../",
+        results,
+        &body,
+    ))
 }
 
 /// One outcome as escaped HTML, with its detail in a code element.
@@ -1180,7 +1426,14 @@ mod tests {
         let paths: Vec<&str> = pages.iter().map(|p| p.path.as_str()).collect();
         assert_eq!(
             paths,
-            ["index.html", "style.css", "targets/thumbv6m-none-eabi.html"]
+            [
+                "index.html",
+                "style.css",
+                "targets/thumbv6m-none-eabi.html",
+                "crates.html",
+                "crates/bytes.html",
+                "crates/fixed.html"
+            ]
         );
         for page in pages.iter().filter(|p| p.path != STYLE_SHEET_PATH) {
             assert!(
@@ -1303,6 +1556,56 @@ mod tests {
             ),
             "{target}"
         );
+    }
+
+    #[test]
+    fn crate_list_counts_targets_per_toolchain() {
+        let pages = render(&results(), &catalog()).unwrap();
+        let list = page(&pages, CRATES_PAGE_PATH);
+        assert!(list.contains(r#"<a href="crates/bytes.html">bytes</a>"#));
+        assert!(
+            list.contains(
+                r#"<th scope="rowgroup" colspan="5" class="group">Numbers &amp; math</th>"#
+            )
+        );
+        // 1.100 was not run; on 1.88 bytes fails and fixed builds.
+        assert!(
+            list.contains(
+                r#"<td class="v-not-run">Not run</td><td class="v-fails">0 of 1 targets</td>"#
+            ),
+            "{list}"
+        );
+        assert!(list.contains(r#"<td class="v-builds">1 of 1 targets</td>"#));
+        // Every page links to the list.
+        assert!(page(&pages, "index.html").contains(r#"<a href="crates.html">Crates</a>"#));
+    }
+
+    #[test]
+    fn crate_page_has_a_target_by_toolchain_grid() {
+        let pages = render(&results(), &catalog()).unwrap();
+        let bytes = page(&pages, "crates/bytes.html");
+        assert!(bytes.contains("<h1>bytes 1.0.0</h1>"));
+        assert!(bytes.contains(r#"<a href="../crates.html">All crates</a>"#));
+        assert!(bytes.contains(r#"<a href="https://docs.rs/bytes/1.0.0">docs.rs</a>"#));
+        assert!(bytes.contains("Fails on 1 of the 1 target and toolchain pairs"));
+        // Failing cells link to the details on the target page.
+        assert!(bytes.contains(
+            r#"<td class="v-fails"><a href="../targets/thumbv6m-none-eabi.html#detail-bytes-1.88"><span aria-hidden="true">✗</span> Fails</a></td>"#
+        ));
+        assert!(bytes.contains("<td>None</td></tr>"));
+        let fixed = page(&pages, "crates/fixed.html");
+        assert!(fixed.contains(
+            "Builds on every checked target and toolchain with a definite result (1 of 2)."
+        ));
+        assert!(fixed.contains("<td>Rust 1.88 (MSRV-aware)</td></tr>"));
+    }
+
+    #[test]
+    fn a_bad_crate_name_is_refused() {
+        let mut results = results();
+        results.crates[0].name = "../evil".into();
+        let error = render(&results, &catalog()).unwrap_err();
+        assert!(error.to_string().contains("crate \"../evil\""), "{error}");
     }
 
     #[test]
