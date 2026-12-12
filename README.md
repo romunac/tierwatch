@@ -406,3 +406,10 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted for
 inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed
 as above, without any additional terms or conditions.
+
+### Results data
+
+The results data that tierwatch publishes, the dated results files on the `data` branch
+and the JSON files under `data/` on the site, is dedicated to the public domain under
+[CC0 1.0 Universal](LICENSE-DATA). Reuse it in any way, with or without credit. The code
+stays under MIT OR Apache-2.0 as above.

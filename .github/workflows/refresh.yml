@@ -142,7 +142,9 @@ jobs:
           fi
           mkdir -p data-branch/results
           cp results/*.json data-branch/results/
-          git -C data-branch add results
+          # The results data is CC0; the licence travels with it.
+          cp LICENSE-DATA data-branch/LICENSE
+          git -C data-branch add results LICENSE
           if git -C data-branch diff --cached --quiet; then
             echo "The results file is unchanged; nothing to commit."
             exit 0

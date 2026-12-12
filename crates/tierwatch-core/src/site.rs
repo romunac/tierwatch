@@ -420,7 +420,7 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 </main>
 <footer class="site">
 <p>Results of the weekly run of <time datetime="{date}">{date}</time>. Raw data: <a href="{results_href}">results</a> and <a href="{root}{DATA_DIR}/{CATALOG_FILE}">target catalog</a> (JSON).</p>
-<p>tierwatch is open source under MIT OR Apache-2.0. It runs <code>cargo check</code> only: it does not link, test or run anything.</p>
+<p>tierwatch is open source under MIT OR Apache-2.0. The results data is public domain under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. tierwatch runs <code>cargo check</code> only: it does not link, test or run anything.</p>
 </footer>
 </body>
 </html>
@@ -1579,6 +1579,9 @@ mod tests {
         assert!(index.contains(r#"href="data/2026-12-11.json""#));
         assert!(index.contains(r#"href="data/targets.json""#));
         assert!(index.contains(r#"href="style.css""#));
+        assert!(index.contains(
+            r#"The results data is public domain under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>."#
+        ));
     }
 
     #[test]
