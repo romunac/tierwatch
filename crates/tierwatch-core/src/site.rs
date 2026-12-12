@@ -12,6 +12,7 @@ use std::fmt;
 use std::fmt::Write as _;
 
 use crate::catalog::{CatalogEntry, TargetCatalog, Tracking};
+use crate::diagnose::{Cause, Diagnosis};
 use crate::matrix::{PinnedCrate, ResultsFile};
 use crate::{Outcome, ProbeResult, ResolveMode};
 
@@ -802,7 +803,9 @@ fn crate_row(
                 r##"<td class="{}"><a href="#{id}">{chip}</a></td>"##,
                 verdict.css_class()
             );
-            details.push_str(&detail_item(&id, triple, krate, toolchain, lookup));
+            details.push_str(&detail_item(
+                &id, results, triple, krate, toolchain, verdict, lookup,
+            ));
         } else {
             push!(row, r#"<td class="{}">{chip}</td>"#, verdict.css_class());
         }
@@ -822,9 +825,11 @@ fn crate_row(
 
 fn detail_item(
     id: &str,
+    results: &ResultsFile,
     triple: &str,
     krate: &PinnedCrate,
     toolchain: &str,
+    verdict: Verdict,
     lookup: &Lookup<'_>,
 ) -> String {
     let mut item = format!(
@@ -833,18 +838,99 @@ fn detail_item(
         escape(&krate.version),
         escape(toolchain)
     );
+    let mut diagnosis = None;
     for (mode, label) in [
         (ResolveMode::Latest, "Newest dependencies"),
         (ResolveMode::MsrvAware, "MSRV-aware resolver"),
     ] {
-        let text = match lookup.get(&krate.name, triple, toolchain, mode) {
-            None => "no result".to_owned(),
-            Some(result) => outcome_text(&result.outcome),
-        };
+        let result = lookup.get(&krate.name, triple, toolchain, mode);
+        let text = result.map_or_else(|| "no result".to_owned(), |r| outcome_text(&r.outcome));
         push!(item, "<li>{label}: {text}</li>\n");
+        diagnosis = diagnosis.or_else(|| result.and_then(Diagnosis::of));
     }
-    item.push_str("</ul></li>\n");
+    item.push_str("</ul>\n");
+    if let Some(diagnosis) = diagnosis {
+        let notes = cause_notes(
+            results, triple, krate, toolchain, verdict, diagnosis, lookup,
+        );
+        if !notes.is_empty() {
+            push!(
+                item,
+                "<p class=\"cause\"><strong>Likely cause:</strong> {notes}</p>\n"
+            );
+        }
+    }
+    item.push_str("</li>\n");
     item
+}
+
+/// Plain-language notes on why a cell failed, as escaped HTML: what the
+/// first error points to, whether the crate's declared `rust-version`
+/// already rules the toolchain out, and whether other targets build.
+fn cause_notes(
+    results: &ResultsFile,
+    triple: &str,
+    krate: &PinnedCrate,
+    toolchain: &str,
+    verdict: Verdict,
+    diagnosis: Diagnosis,
+    lookup: &Lookup<'_>,
+) -> String {
+    let mut notes: Vec<String> = Vec::new();
+    if let Some(explanation) = diagnosis.cause.explanation() {
+        notes.push(escape(explanation));
+    }
+    if verdict == Verdict::Fails {
+        if let Some(declared) = diagnosis.declared_newer {
+            notes.push(format!(
+                "{name} {version} declares <code>rust-version = \"{declared}\"</code>, newer than \
+                 Rust {toolchain}, so this failure is expected: use Rust {declared} or newer, or \
+                 an older release of {name}.",
+                name = escape(&krate.name),
+                version = escape(&krate.version),
+                toolchain = escape(toolchain),
+            ));
+        }
+        // A target-specific cause already says why other targets differ.
+        if diagnosis.cause != Cause::NoAtomicCas {
+            let note = other_targets_note(results, triple, krate, toolchain, lookup);
+            if !note.is_empty() {
+                notes.push(note);
+            }
+        }
+    }
+    notes.join(" ")
+}
+
+/// Says whether the crate builds on the other build targets with the same
+/// toolchain, which separates target trouble from compiler trouble.
+fn other_targets_note(
+    results: &ResultsFile,
+    triple: &str,
+    krate: &PinnedCrate,
+    toolchain: &str,
+    lookup: &Lookup<'_>,
+) -> String {
+    let others: Vec<Verdict> = results
+        .targets
+        .iter()
+        .filter(|t| t.as_str() != triple)
+        .map(|t| lookup.verdict(&krate.name, t, toolchain))
+        .filter(|v| v.is_known())
+        .collect();
+    let builds = others.iter().filter(|v| v.builds()).count();
+    let toolchain = escape(toolchain);
+    if others.is_empty() {
+        String::new()
+    } else if builds == 0 {
+        format!("It fails on every other checked target with Rust {toolchain} too.")
+    } else {
+        format!(
+            "With Rust {toolchain} it builds on {builds} of the {} other checked targets, so the \
+             failure is specific to some targets.",
+            others.len()
+        )
+    }
 }
 
 /// One outcome as escaped HTML, with its detail in a code element.
@@ -1160,6 +1246,63 @@ mod tests {
         assert!(target.contains("<td>Rust 1.88 (MSRV-aware)</td></tr>"));
         assert!(target.contains("Off (<code>default-features = false</code>)"));
         assert!(target.contains("Rust 1.100, Rust 1.88"));
+    }
+
+    #[test]
+    fn failure_details_name_the_likely_cause() {
+        let mut results = results();
+        for result in &mut results.results {
+            result.declared_rust_version = Some("1.90".into());
+        }
+        let pages = render(&results, &catalog()).unwrap();
+        let target = page(&pages, "targets/thumbv6m-none-eabi.html");
+        // bytes fails in both modes on 1.88 and declares 1.90.
+        let bytes = target
+            .split(r#"<li id="detail-bytes-1.88">"#)
+            .nth(1)
+            .unwrap()
+            .split("</li>\n<li id=")
+            .next()
+            .unwrap();
+        assert!(
+            bytes.contains("<p class=\"cause\"><strong>Likely cause:</strong> The code uses a language or library feature that this compiler has not stabilised yet"),
+            "{bytes}"
+        );
+        assert!(bytes.contains(
+            "bytes 1.0.0 declares <code>rust-version = \"1.90\"</code>, newer than Rust 1.88, \
+             so this failure is expected"
+        ));
+        // With one build target there is nothing to compare against.
+        assert!(!bytes.contains("other checked targets"));
+        // fixed builds with the fallback resolver, so its failure is not
+        // "expected": only the cause of the newest-dependencies error shows.
+        let fixed = target
+            .split(r#"<li id="detail-fixed-1.88">"#)
+            .nth(1)
+            .unwrap();
+        assert!(fixed.contains("Likely cause:"));
+        assert!(!fixed.contains("so this failure is expected"));
+    }
+
+    #[test]
+    fn failure_details_compare_with_the_other_targets() {
+        let mut results = results();
+        let other = "thumbv7em-none-eabihf";
+        results.targets.push(other.into());
+        for mode in ResolveMode::ALL {
+            let mut pass = probe("bytes", "1.88", mode, Outcome::Pass);
+            pass.target = other.into();
+            results.results.push(pass);
+        }
+        let pages = render(&results, &catalog()).unwrap();
+        let target = page(&pages, "targets/thumbv6m-none-eabi.html");
+        assert!(
+            target.contains(
+                "With Rust 1.88 it builds on 1 of the 1 other checked targets, so the failure is \
+                 specific to some targets."
+            ),
+            "{target}"
+        );
     }
 
     #[test]

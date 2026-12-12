@@ -158,6 +158,7 @@ table.grid td a { color: inherit; }
 
 ul.details > li { margin-bottom: 0.75rem; }
 ul.details p { margin: 0; }
+ul.details p.cause { margin-top: 0.25rem; color: var(--muted); }
 
 footer.site {
   margin-top: 3rem;

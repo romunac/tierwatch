@@ -39,6 +39,12 @@ impl RustVersion {
             patch,
         }
     }
+
+    /// The release as major and minor numbers, without the patch level.
+    #[must_use]
+    pub const fn release(self) -> (u32, u32) {
+        (self.major, self.minor)
+    }
 }
 
 impl fmt::Display for RustVersion {

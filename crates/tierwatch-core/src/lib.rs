@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod catalog;
 pub mod crate_list;
+pub mod diagnose;
 pub mod index;
 pub mod matrix;
 pub mod probe;
