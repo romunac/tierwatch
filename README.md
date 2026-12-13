@@ -287,7 +287,9 @@ JavaScript and no template engine: the pages are built in Rust in
   release declares a `rust-version` newer than some compilers, the crate page names the
   newest release that declares support for each of them, such as `lock_api` 0.4.14 for
   Rust 1.92 and 1.88, and the failure details point to it.
-- **`data/`** holds the results file and `targets.json` exactly as the run wrote them.
+- **`data/`** holds the results file and `targets.json` exactly as the run wrote them,
+  and `latest.json`, a copy of the newest results file at an address that never changes:
+  <https://romunac.github.io/tierwatch/data/latest.json>.
 
 **Changes since the previous run.** Given a directory, `tierwatch site` compares the
 newest results file with the one before it (or with the file named by `--previous`) and

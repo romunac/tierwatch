@@ -9,7 +9,8 @@ use tierwatch_core::catalog::TargetCatalog;
 use tierwatch_core::compare::compare;
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
 use tierwatch_core::site::{
-    CATALOG_FILE, DATA_DIR, newer_stable_than_checked, render, results_file_name,
+    CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked, render,
+    results_file_name,
 };
 use tierwatch_core::timestamp::is_iso_date;
 
@@ -83,6 +84,7 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
     // produced.
     let data = args.out.join(DATA_DIR);
     copy_file(&results_path, &data.join(results_file_name(&results)))?;
+    copy_file(&results_path, &data.join(LATEST_RESULTS_FILE))?;
     copy_file(&args.targets, &data.join(CATALOG_FILE))?;
 
     if let Some(newer) = newer_stable_than_checked(&results) {

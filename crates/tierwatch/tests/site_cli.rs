@@ -186,10 +186,10 @@ fn site_renders_every_page_and_copies_the_data() {
     assert!(linux.contains("<dd>On</dd>"));
     assert!(linux.contains("None: every checked crate builds in both modes."));
 
-    assert_eq!(
-        fs::read_to_string(out.join("data/2026-12-11.json")).unwrap(),
-        json
-    );
+    // latest.json is a copy at an address that does not change weekly.
+    for copy in ["data/2026-12-11.json", "data/latest.json"] {
+        assert_eq!(fs::read_to_string(out.join(copy)).unwrap(), json);
+    }
     assert_eq!(
         fs::read(out.join("data/targets.json")).unwrap(),
         fs::read(&targets).unwrap()

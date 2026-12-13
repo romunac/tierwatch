@@ -40,6 +40,11 @@ pub const STYLE_SHEET_PATH: &str = "style.css";
 /// Directory, relative to the site's root, that holds the raw JSON files.
 pub const DATA_DIR: &str = "data";
 
+/// File name, in [`DATA_DIR`], of a copy of the newest results file. Its
+/// address never changes, so scripts and other tools can read the newest
+/// run without knowing its date.
+pub const LATEST_RESULTS_FILE: &str = "latest.json";
+
 /// File name of the target catalog in [`DATA_DIR`].
 pub const CATALOG_FILE: &str = "targets.json";
 
@@ -431,7 +436,7 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 {body}
 </main>
 <footer class="site">
-<p>Results of the weekly run of <time datetime="{date}">{date}</time>. Raw data: <a href="{results_href}">results</a> and <a href="{root}{DATA_DIR}/{CATALOG_FILE}">target catalog</a> (JSON).</p>
+<p>Results of the weekly run of <time datetime="{date}">{date}</time>. Raw data: <a href="{results_href}">results</a> and <a href="{root}{DATA_DIR}/{CATALOG_FILE}">target catalog</a> (JSON); <a href="{root}{DATA_DIR}/{LATEST_RESULTS_FILE}">{DATA_DIR}/{LATEST_RESULTS_FILE}</a> always holds the newest run.</p>
 <p>tierwatch is open source under MIT OR Apache-2.0. The results data is public domain under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. tierwatch runs <code>cargo check</code> only: it does not link, test or run anything.</p>
 </footer>
 </body>
