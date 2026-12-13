@@ -144,7 +144,7 @@ fn site_renders_every_page_and_copies_the_data() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
         format!(
-            "wrote 19 pages for the run of 2026-12-11 to {}; \
+            "wrote 20 pages for the run of 2026-12-11 to {}; \
              since 2026-12-04: 0 newly failing, 1 newly building",
             out.display()
         )
@@ -284,4 +284,52 @@ fn site_warns_but_publishes_when_the_earlier_run_cannot_be_compared() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("results format 2"));
     assert!(!dir.join("site-2").exists());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn site_keeps_a_history_of_every_readable_run() {
+    let dir = scratch_dir("site-history");
+    let results_dir = dir.join("results");
+    fs::create_dir_all(&results_dir).unwrap();
+    for date in ["2026-11-27", "2026-12-04", "2026-12-11"] {
+        let mut run = results();
+        run.date = date.into();
+        fs::write(
+            results_dir.join(format!("{date}.json")),
+            serde_json::to_string(&run).unwrap(),
+        )
+        .unwrap();
+    }
+    fs::write(results_dir.join("2026-11-20.json"), "not json").unwrap();
+    let out = dir.join("site");
+    let output = tierwatch(&[
+        "site",
+        "--results",
+        results_dir.to_str().unwrap(),
+        "--targets",
+        repo_root()
+            .join("tests/fixtures/targets.json")
+            .to_str()
+            .unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(output.status.success());
+    // The unreadable file is left out with a warning.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("leaving") && stderr.contains("2026-11-20.json"),
+        "{stderr}"
+    );
+    let history: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out.join("data/history.json")).unwrap()).unwrap();
+    let dates: Vec<&str> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["date"].as_str().unwrap())
+        .collect();
+    assert_eq!(dates, ["2026-12-11", "2026-12-04", "2026-11-27"]);
+    let page = fs::read_to_string(out.join("history.html")).unwrap();
+    assert!(page.contains("3 weekly runs"), "{page}");
 }

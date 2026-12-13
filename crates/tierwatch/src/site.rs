@@ -7,14 +7,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use tierwatch_core::catalog::TargetCatalog;
 use tierwatch_core::compare::compare;
+use tierwatch_core::history::{HISTORY_FILE, RunSummary, newest_first};
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
 use tierwatch_core::site::{
-    CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked, render,
+    CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked, render, render_history,
     results_file_name,
 };
 use tierwatch_core::timestamp::is_iso_date;
 
-use crate::files::read_json;
+use crate::files::{Layout, read_json, write_json};
 
 /// Options for `tierwatch site`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
@@ -73,8 +74,10 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
         (None, None) => None,
     };
     let changes = previous.map(|previous| compare(&previous, &results));
-    let pages = render(&results, changes.as_ref(), &catalog)
+    let mut pages = render(&results, changes.as_ref(), &catalog)
         .with_context(|| format!("rendering {}", results_path.display()))?;
+    let history = history(&args.results, &results_path, &results)?;
+    pages.push(render_history(&history, &results).context("rendering the history page")?);
 
     prepare_out_dir(&args.out)?;
     for page in &pages {
@@ -86,6 +89,7 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
     copy_file(&results_path, &data.join(results_file_name(&results)))?;
     copy_file(&results_path, &data.join(LATEST_RESULTS_FILE))?;
     copy_file(&args.targets, &data.join(CATALOG_FILE))?;
+    write_json(&data.join(HISTORY_FILE), &history, Layout::Pretty)?;
 
     if let Some(newer) = newer_stable_than_checked(&results) {
         // In GitHub Actions the `::warning::` prefix puts the line on the
@@ -140,15 +144,43 @@ fn read_previous(path: &Path, current: &ResultsFile) -> anyhow::Result<ResultsFi
     Ok(previous)
 }
 
-/// The file itself, or the newest `<YYYY-MM-DD>.json` in a directory and,
-/// if there is one, the newest before it.
-fn results_files(path: &Path) -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
-    if !path.is_dir() {
-        return Ok((path.to_owned(), None));
+/// One summary per run: the current one and, when `--results` is a
+/// directory, every other `<YYYY-MM-DD>.json` in it, newest first. An older
+/// file that cannot be read is left out with a warning, so one bad file
+/// never stops the weekly site.
+fn history(
+    results_arg: &Path,
+    current_path: &Path,
+    current: &ResultsFile,
+) -> anyhow::Result<Vec<RunSummary>> {
+    let mut runs = vec![RunSummary::of(current)];
+    if results_arg.is_dir() {
+        for (_, path) in dated_files(results_arg)? {
+            if path == current_path {
+                continue;
+            }
+            match read_json::<ResultsFile>(&path) {
+                Ok(older) if older.format == RESULTS_FORMAT => runs.push(RunSummary::of(&older)),
+                Ok(older) => eprintln!(
+                    "tierwatch: warning: leaving {} out of the history: results format {}",
+                    path.display(),
+                    older.format
+                ),
+                Err(error) => eprintln!(
+                    "tierwatch: warning: leaving {} out of the history: {error:#}",
+                    path.display()
+                ),
+            }
+        }
     }
+    Ok(newest_first(runs))
+}
+
+/// Every `<YYYY-MM-DD>.json` in a directory with its date, oldest first.
+fn dated_files(dir: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
     let mut dated: Vec<(String, PathBuf)> = Vec::new();
-    for entry in fs::read_dir(path).with_context(|| format!("could not read {}", path.display()))? {
-        let entry = entry.with_context(|| format!("could not read {}", path.display()))?;
+    for entry in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
+        let entry = entry.with_context(|| format!("could not read {}", dir.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some(date) = name.strip_suffix(".json") {
             if is_iso_date(date) {
@@ -156,8 +188,19 @@ fn results_files(path: &Path) -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
             }
         }
     }
-    // ISO dates sort the same as text, so the largest name is the newest.
+    // ISO dates sort the same as text.
     dated.sort();
+    Ok(dated)
+}
+
+/// The file itself, or the newest `<YYYY-MM-DD>.json` in a directory and,
+/// if there is one, the newest before it.
+fn results_files(path: &Path) -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
+    if !path.is_dir() {
+        return Ok((path.to_owned(), None));
+    }
+    let mut dated = dated_files(path)?;
+    // The largest date is the newest.
     let Some((_, newest)) = dated.pop() else {
         bail!("{} holds no <YYYY-MM-DD>.json results file", path.display());
     };

@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use crate::catalog::{CatalogEntry, TargetCatalog, Tracking};
 use crate::compare::{CellChange, Comparison};
 use crate::diagnose::{Cause, Diagnosis};
+use crate::history::{HISTORY_PAGE_PATH, RunSummary};
 use crate::matrix::{PinnedCrate, ReleaseForToolchain, ResultsFile};
 use crate::timestamp::{days_from_iso_date, iso_date_from_days};
 use crate::toolchain::RustVersion;
@@ -409,6 +410,92 @@ pub fn render(
     Ok(pages)
 }
 
+/// Renders the history page: one row per run, newest first. `latest` is
+/// the run the rest of the site shows; crate names link to its crate pages.
+///
+/// # Errors
+///
+/// Fails if a crate's name cannot be a file name.
+pub fn render_history(runs: &[RunSummary], latest: &ResultsFile) -> Result<Page, SiteError> {
+    let mut body = format!(
+        "<h1>History</h1>\n\
+         <p class=\"lead\">Every weekly run, newest first: how many checks passed, how many \
+         crates build on every build target with each compiler, and which crates fail \
+         somewhere. The front page shows the newest run in full.</p>\n\
+         <div class=\"table-wrap\" role=\"region\" aria-labelledby=\"history-caption\" tabindex=\"0\">\n\
+         <table class=\"grid\">\n\
+         <caption id=\"history-caption\">{count} weekly run{s}</caption>\n\
+         <thead><tr><th scope=\"col\">Run</th><th scope=\"col\">Checks passed</th>\
+         <th scope=\"col\">Build on every target</th><th scope=\"col\">Fail somewhere</th></tr></thead>\n<tbody>\n",
+        count = runs.len(),
+        s = if runs.len() == 1 { "" } else { "s" },
+    );
+    for run in runs {
+        let date = escape(&run.date);
+        let run_cell = if run.date == latest.date {
+            format!("<a href=\"index.html\"><time datetime=\"{date}\">{date}</time></a>")
+        } else {
+            format!("<time datetime=\"{date}\">{date}</time>")
+        };
+        let mut open = String::new();
+        if run.checks_with_result < run.expected_checks {
+            push!(
+                open,
+                "<br><span class=\"desc\">{} without a result</span>",
+                run.expected_checks - run.checks_with_result
+            );
+        }
+        let per_toolchain: Vec<String> = run
+            .toolchains
+            .iter()
+            .map(|t| {
+                format!(
+                    "Rust {}: {} of {}",
+                    escape(&t.toolchain),
+                    t.builds_everywhere,
+                    run.crates
+                )
+            })
+            .collect();
+        let mut failing = Vec::new();
+        for name in run.failing_crates() {
+            if latest.crates.iter().any(|c| c.name == name) {
+                failing.push(format!(
+                    "<a href=\"{}\">{}</a>",
+                    crate_page_path(name)?,
+                    escape(name)
+                ));
+            } else {
+                failing.push(escape(name));
+            }
+        }
+        push!(
+            body,
+            "<tr><th scope=\"row\">{run_cell}</th><td>{passed} of {expected}{open}</td>\
+             <td>{per_toolchain}</td><td>{failing}</td></tr>\n",
+            passed = run.passed,
+            expected = run.expected_checks,
+            per_toolchain = per_toolchain.join("<br>"),
+            failing = if failing.is_empty() {
+                "None".to_owned()
+            } else {
+                failing.join(", ")
+            },
+        );
+    }
+    body.push_str("</tbody>\n</table>\n</div>\n");
+    push!(
+        body,
+        "<p class=\"note\">The same numbers as JSON: <a href=\"{DATA_DIR}/{history}\">{DATA_DIR}/{history}</a>. \
+         Every results file is kept on the repository’s <code>data</code> branch.</p>\n",
+        history = crate::history::HISTORY_FILE,
+    );
+    Ok(Page {
+        path: HISTORY_PAGE_PATH.to_owned(),
+        contents: layout("History | tierwatch", "", latest, &body),
+    })
+}
+
 /// Wraps a page body in the shared HTML skeleton. `root` is the relative
 /// path from the page to the site's root, such as `""` or `"../"`.
 fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String {
@@ -430,7 +517,7 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 <header class="site">
 <p class="name"><a href="{root}index.html">tierwatch</a></p>
 <p class="tagline">Rust target support and old-compiler builds, checked weekly</p>
-<nav aria-label="Site"><a href="{root}index.html#targets">Targets</a> <a href="{root}index.html#toolchains">Compilers</a> <a href="{root}{CRATES_PAGE_PATH}">Crates</a></nav>
+<nav aria-label="Site"><a href="{root}index.html#targets">Targets</a> <a href="{root}index.html#toolchains">Compilers</a> <a href="{root}{CRATES_PAGE_PATH}">Crates</a> <a href="{root}{HISTORY_PAGE_PATH}">History</a></nav>
 </header>
 <main id="main">
 {body}
@@ -2125,6 +2212,33 @@ mod tests {
             Some("about 2 months")
         );
         assert_eq!(age_at_run(&results, "beta"), None);
+    }
+
+    #[test]
+    fn history_lists_every_run_newest_first() {
+        let latest = results();
+        let mut older = results();
+        older.date = "2026-12-04".into();
+        older.expected_checks = 10;
+        let runs = [RunSummary::of(&latest), RunSummary::of(&older)];
+        let page = render_history(&runs, &latest).unwrap();
+        assert_eq!(page.path, "history.html");
+        let html = &page.contents;
+        assert!(html.contains("<caption id=\"history-caption\">2 weekly runs</caption>"));
+        // The newest run links to the front page; older ones have no page.
+        assert!(html.contains(
+            r#"<tr><th scope="row"><a href="index.html"><time datetime="2026-12-11">2026-12-11</time></a></th><td>1 of 8<br><span class="desc">4 without a result</span></td>"#
+        ), "{html}");
+        assert!(html.contains(
+            r#"<tr><th scope="row"><time datetime="2026-12-04">2026-12-04</time></th><td>1 of 10<br>"#
+        ));
+        // bytes fails on 1.88; fixed builds with the fallback resolver, so
+        // nothing builds everywhere in both modes.
+        assert!(html.contains(
+            r#"<td>Rust 1.100: 0 of 2<br>Rust 1.88: 0 of 2</td><td><a href="crates/bytes.html">bytes</a></td>"#
+        ), "{html}");
+        assert!(html.contains(r#"<a href="history.html">History</a>"#));
+        assert!(html.contains(r#"<a href="data/history.json">"#));
     }
 
     #[test]

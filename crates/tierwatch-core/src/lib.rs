@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod compare;
 pub mod crate_list;
 pub mod diagnose;
+pub mod history;
 pub mod index;
 pub mod lock_report;
 pub mod matrix;

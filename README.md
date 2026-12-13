@@ -287,6 +287,10 @@ JavaScript and no template engine: the pages are built in Rust in
   release declares a `rust-version` newer than some compilers, the crate page names the
   newest release that declares support for each of them, such as `lock_api` 0.4.14 for
   Rust 1.92 and 1.88, and the failure details point to it.
+- **The history page** has one row per weekly run, newest first: how many checks passed,
+  how many crates build on every target with each compiler, and which crates fail
+  somewhere. `data/history.json` has the same numbers. It is built from every results
+  file on the `data` branch; a file that cannot be read is left out with a warning.
 - **`data/`** holds the results file and `targets.json` exactly as the run wrote them,
   and `latest.json`, a copy of the newest results file at an address that never changes:
   <https://romunac.github.io/tierwatch/data/latest.json>.
