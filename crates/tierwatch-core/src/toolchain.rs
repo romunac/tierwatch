@@ -47,6 +47,49 @@ impl RustVersion {
     }
 }
 
+/// Release day of Rust 1.100, in days since 1970-01-01 (2026-11-12): the
+/// anchor of the six-week schedule below.
+const RUST_1_100_RELEASE_DAY: u64 = 20_769;
+
+/// Days between two stable releases. Rust has shipped a stable release every
+/// six weeks since 1.1, on 25 June 2015.
+const RELEASE_INTERVAL_DAYS: u64 = 42;
+
+impl RustVersion {
+    /// The day this stable release came out, or is due, on Rust's six-week
+    /// release schedule, in days since 1970-01-01.
+    ///
+    /// The schedule has held since 1.1, so past dates are exact and future
+    /// ones are what the schedule plans. `None` for 1.0, which predates it,
+    /// and for any major version other than 1.
+    #[must_use]
+    pub fn release_day(self) -> Option<u64> {
+        if self.major != 1 || self.minor == 0 {
+            return None;
+        }
+        let minor = u64::from(self.minor);
+        if minor >= 100 {
+            Some(RUST_1_100_RELEASE_DAY + (minor - 100) * RELEASE_INTERVAL_DAYS)
+        } else {
+            Some(RUST_1_100_RELEASE_DAY - (100 - minor) * RELEASE_INTERVAL_DAYS)
+        }
+    }
+
+    /// The newest stable release out on `day` (days since 1970-01-01) by
+    /// the six-week schedule, or `None` before Rust 1.1.
+    #[must_use]
+    pub fn newest_stable_on(day: u64) -> Option<RustVersion> {
+        let first = RustVersion::new(1, 1, None).release_day()?;
+        if day < first {
+            return None;
+        }
+        let minor = 1 + (day - first) / RELEASE_INTERVAL_DAYS;
+        u32::try_from(minor)
+            .ok()
+            .map(|minor| RustVersion::new(1, minor, None))
+    }
+}
+
 impl fmt::Display for RustVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.major, self.minor)?;
@@ -234,6 +277,42 @@ mod tests {
         ] {
             assert!(text.parse::<RustVersion>().is_err(), "accepted `{text}`");
         }
+    }
+
+    #[test]
+    fn release_days_follow_the_six_week_schedule() {
+        use crate::timestamp::iso_date_from_days;
+        let date = |v: &str| {
+            v.parse::<RustVersion>()
+                .unwrap()
+                .release_day()
+                .map(iso_date_from_days)
+        };
+        // Published release dates.
+        assert_eq!(date("1.1").as_deref(), Some("2015-06-25"));
+        assert_eq!(date("1.78").as_deref(), Some("2024-05-02"));
+        assert_eq!(date("1.85").as_deref(), Some("2025-02-20"));
+        assert_eq!(date("1.88").as_deref(), Some("2025-06-26"));
+        assert_eq!(date("1.100").as_deref(), Some("2026-11-12"));
+        // Patch releases share their minor release's day.
+        assert_eq!(date("1.85.1"), date("1.85"));
+        // Planned.
+        assert_eq!(date("1.101").as_deref(), Some("2026-12-24"));
+        assert_eq!(date("1.0"), None);
+        assert_eq!(date("2.0"), None);
+    }
+
+    #[test]
+    fn the_newest_stable_on_a_day_is_the_last_one_released() {
+        use crate::timestamp::days_from_iso_date;
+        let on = |d: &str| {
+            RustVersion::newest_stable_on(days_from_iso_date(d).unwrap()).map(|v| v.to_string())
+        };
+        assert_eq!(on("2026-11-12").as_deref(), Some("1.100"));
+        assert_eq!(on("2026-12-23").as_deref(), Some("1.100"));
+        assert_eq!(on("2026-12-24").as_deref(), Some("1.101"));
+        assert_eq!(on("2015-06-25").as_deref(), Some("1.1"));
+        assert_eq!(on("2015-06-24"), None);
     }
 
     #[test]

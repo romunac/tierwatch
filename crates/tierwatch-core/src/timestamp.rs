@@ -45,6 +45,45 @@ pub fn is_iso_date(text: &str) -> bool {
     (1..=12).contains(&month) && (1..=days_in_month(year, month)).contains(&day)
 }
 
+/// Days since 1970-01-01 of a date written as `YYYY-MM-DD`, or `None` if
+/// [`is_iso_date`] rejects it or it is before 1970.
+#[must_use]
+pub fn days_from_iso_date(text: &str) -> Option<u64> {
+    if !is_iso_date(text) {
+        return None;
+    }
+    let mut parts = text.split('-').map(|part| part.parse::<u64>().ok());
+    let (Some(Some(year)), Some(Some(month)), Some(Some(day))) =
+        (parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    if year < 1970 {
+        return None;
+    }
+    Some(days_from_civil(year, month, day))
+}
+
+/// Formats days since 1970-01-01 as `YYYY-MM-DD`.
+#[must_use]
+pub fn iso_date_from_days(days: u64) -> String {
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The inverse of [`civil_from_days`], Howard Hinnant's `days_from_civil`,
+/// for dates on or after the epoch.
+fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    // Count years from March, so a leap day is the last day of its year.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year / 400;
+    let year_of_era = year % 400;
+    let shifted_month = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
 fn days_in_month(year: u64, month: u64) -> u64 {
     let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
     match month {
@@ -119,6 +158,18 @@ mod tests {
             "+026-12-11",
         ] {
             assert!(!is_iso_date(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn iso_dates_convert_to_days_and_back() {
+        assert_eq!(days_from_iso_date("1970-01-01"), Some(0));
+        assert_eq!(days_from_iso_date("2026-11-12"), Some(20_769));
+        assert_eq!(days_from_iso_date("2000-02-29"), Some(11_016));
+        assert_eq!(days_from_iso_date("2026-02-30"), None);
+        assert_eq!(days_from_iso_date("1969-12-31"), None);
+        for days in (0..48_000).step_by(97) {
+            assert_eq!(days_from_iso_date(&iso_date_from_days(days)), Some(days));
         }
     }
 

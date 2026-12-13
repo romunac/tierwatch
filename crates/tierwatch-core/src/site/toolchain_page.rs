@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::{
-    Lookup, SiteError, Verdict, build_summary_cell, crate_page_path, declared_text, detail_id,
-    escape, layout, older_release_text, release_for, target_page_path,
+    Lookup, SiteError, Verdict, age_at_run, build_summary_cell, crate_page_path, declared_text,
+    detail_id, escape, layout, older_release_text, release_date, release_for, target_page_path,
 };
 use crate::ResolveMode;
 use crate::catalog::CatalogEntry;
@@ -91,10 +91,11 @@ pub(super) fn render_toolchain(
          <h1>Rust {name}</h1>\n\
          <p class=\"lead\">For projects pinned on Rust {name}: which of the {count} crates build \
          on each target, and what to try for the ones that do not.</p>\n\
-         <p>{fully} of the {count} crates build on all {targets} build targets in both resolve \
+         <p>{released}{fully} of the {count} crates build on all {targets} build targets in both resolve \
          modes.</p>\n",
         count = results.crates.len(),
         targets = results.targets.len(),
+        released = released_text(results, toolchain),
     );
 
     push!(
@@ -183,6 +184,20 @@ pub(super) fn render_toolchain(
         results,
         &body,
     ))
+}
+
+/// "Rust 1.88 came out on 2025-06-26, about 18 months before this run. ",
+/// or nothing when the dates are unknown.
+fn released_text(results: &ResultsFile, toolchain: &str) -> String {
+    let Some(date) = release_date(toolchain) else {
+        return String::new();
+    };
+    let age = age_at_run(results, toolchain)
+        .map_or_else(String::new, |age| format!(", {age} before this run"));
+    format!(
+        "Rust {name} came out on <time datetime=\"{date}\">{date}</time>{age}. ",
+        name = escape(toolchain)
+    )
 }
 
 /// One failing crate: where it fails, why, and what to try.

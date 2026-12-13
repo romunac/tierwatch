@@ -15,6 +15,8 @@ use crate::catalog::{CatalogEntry, TargetCatalog, Tracking};
 use crate::compare::{CellChange, Comparison};
 use crate::diagnose::{Cause, Diagnosis};
 use crate::matrix::{PinnedCrate, ReleaseForToolchain, ResultsFile};
+use crate::timestamp::{days_from_iso_date, iso_date_from_days};
+use crate::toolchain::RustVersion;
 use crate::{Outcome, ProbeResult, ResolveMode};
 
 /// Appends formatted text to a `String`.
@@ -599,14 +601,69 @@ fn render_index(
     ))
 }
 
+/// The newest stable Rust that was out on the run's date by the release
+/// schedule, when it is newer than every toolchain the run checked. A run
+/// date or toolchain that does not parse never claims a newer release.
+#[must_use]
+pub fn newer_stable_than_checked(results: &ResultsFile) -> Option<RustVersion> {
+    let newest_out = RustVersion::newest_stable_on(days_from_iso_date(&results.date)?)?;
+    let checked = results
+        .toolchains
+        .iter()
+        .map(|t| t.parse::<RustVersion>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let newest_checked = checked.iter().map(|v| v.release()).max()?;
+    (newest_out.release() > newest_checked).then_some(newest_out)
+}
+
+/// When a toolchain came out, as `YYYY-MM-DD`, if it parses.
+fn release_date(toolchain: &str) -> Option<String> {
+    toolchain
+        .parse::<RustVersion>()
+        .ok()?
+        .release_day()
+        .map(iso_date_from_days)
+}
+
+/// "about 17 months", or "3 weeks" for a recent release: how long before the
+/// run's date the toolchain came out. `None` if either date is unknown or
+/// the release is after the run.
+fn age_at_run(results: &ResultsFile, toolchain: &str) -> Option<String> {
+    let released = toolchain.parse::<RustVersion>().ok()?.release_day()?;
+    let run = days_from_iso_date(&results.date)?;
+    let days = run.checked_sub(released)?;
+    Some(if days < 60 {
+        let weeks = days / 7;
+        if weeks == 1 {
+            "1 week".to_owned()
+        } else {
+            format!("{weeks} weeks")
+        }
+    } else {
+        // Rounded to the nearest month of 365.25 / 12 days.
+        format!("about {} months", (days * 400 + 6_088) / 12_175)
+    })
+}
+
 /// The front page's list of toolchains, each with how many crates build on
 /// every build target and a link to its page.
 fn toolchains_html(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<String, SiteError> {
     let mut out = String::from(
         "<h2 id=\"toolchains\">Pinned on an older compiler?</h2>\n\
          <p>Each compiler has a page with the crates that fail with it, on which targets, why, \
-         and which release to try instead.</p>\n<ul class=\"changes\">\n",
+         and which release to try instead.</p>\n",
     );
+    if let Some(newer) = newer_stable_than_checked(results) {
+        let released = release_date(&newer.to_string()).unwrap_or_default();
+        push!(
+            out,
+            "<p class=\"note\">Rust {newer} came out on <time datetime=\"{released}\">{released}</time>, \
+             after the newest compiler this run checked. The checked compilers are set in \
+             <code>config/toolchains.toml</code> and move forward by hand after each \
+             release.</p>\n"
+        );
+    }
+    out.push_str("<ul class=\"changes\">\n");
     for toolchain in &results.toolchains {
         let everywhere = results
             .crates
@@ -620,10 +677,13 @@ fn toolchains_html(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<String,
             .count();
         push!(
             out,
-            "<li><a href=\"{page}\">Rust {name}</a>: {everywhere} of {count} crates build on every \
-             build target</li>\n",
+            "<li><a href=\"{page}\">Rust {name}</a>{released}: {everywhere} of {count} crates \
+             build on every build target</li>\n",
             page = toolchain_page_path(toolchain)?,
             name = escape(toolchain),
+            released = release_date(toolchain).map_or_else(String::new, |date| format!(
+                " (released <time datetime=\"{date}\">{date}</time>)"
+            )),
             count = results.crates.len(),
         );
     }
@@ -1970,9 +2030,11 @@ mod tests {
         let pages = render(&results, None, &catalog()).unwrap();
         let toolchain = page(&pages, "toolchains/1.88.html");
         assert!(toolchain.contains("<h1>Rust 1.88</h1>"));
-        assert!(toolchain.contains(
-            "<p>1 of the 3 crates build on all 1 build targets in both resolve modes.</p>"
-        ));
+        assert!(
+            toolchain.contains(
+                "1 of the 3 crates build on all 1 build targets in both resolve modes.</p>"
+            )
+        );
         // bytes fails everywhere, with its cause and the release to try.
         assert!(toolchain.contains(
             r#"<a href="../crates/bytes.html">bytes</a> 1.0.0</strong> (declares Rust 1.90) fails on all 1 build targets."#
@@ -1998,8 +2060,14 @@ mod tests {
         // The front page links every toolchain page.
         let index = page(&pages, "index.html");
         assert!(index.contains(
-            r#"<li><a href="toolchains/1.88.html">Rust 1.88</a>: 1 of 3 crates build on every build target</li>"#
-        ));
+            r#"<li><a href="toolchains/1.88.html">Rust 1.88</a> (released <time datetime="2025-06-26">2025-06-26</time>): 1 of 3 crates build on every build target</li>"#
+        ), "{index}");
+        // The run of 2026-12-11 is before Rust 1.101, so no newer release.
+        assert!(!index.contains("after the newest compiler this run checked"));
+        assert!(toolchain.contains(
+            r#"Rust 1.88 came out on <time datetime="2025-06-26">2025-06-26</time>, about 18 months before this run."#
+        ), "{toolchain}");
+        assert!(newest.contains("4 weeks before this run."), "{newest}");
         assert!(index.contains(r#"<a href="index.html#toolchains">Compilers</a>"#));
     }
 
@@ -2018,6 +2086,40 @@ mod tests {
         assert!(toolchain.contains(
             r#"fails on <a href="../targets/thumbv6m-none-eabi.html#detail-bytes-1.88">thumbv6m-none-eabi</a>."#
         ), "{toolchain}");
+    }
+
+    #[test]
+    fn index_says_when_a_newer_stable_rust_is_out() {
+        let mut results = results();
+        assert_eq!(newer_stable_than_checked(&results), None);
+        results.date = "2026-12-28".into();
+        assert_eq!(
+            newer_stable_than_checked(&results),
+            Some(RustVersion::new(1, 101, None))
+        );
+        let pages = render(&results, None, &catalog()).unwrap();
+        assert!(page(&pages, "index.html").contains(
+            r#"Rust 1.101 came out on <time datetime="2026-12-24">2026-12-24</time>, after the newest compiler this run checked."#
+        ));
+        // A toolchain that is not a version never claims a newer release.
+        results.toolchains.push("beta".into());
+        assert_eq!(newer_stable_than_checked(&results), None);
+    }
+
+    #[test]
+    fn ages_are_rounded_to_weeks_then_months() {
+        let mut results = results();
+        results.date = "2026-11-12".into();
+        assert_eq!(age_at_run(&results, "1.100").as_deref(), Some("0 weeks"));
+        results.date = "2026-11-19".into();
+        assert_eq!(age_at_run(&results, "1.100").as_deref(), Some("1 week"));
+        assert_eq!(age_at_run(&results, "1.101"), None);
+        results.date = "2027-01-11".into();
+        assert_eq!(
+            age_at_run(&results, "1.100").as_deref(),
+            Some("about 2 months")
+        );
+        assert_eq!(age_at_run(&results, "beta"), None);
     }
 
     #[test]

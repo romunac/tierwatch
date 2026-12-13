@@ -8,7 +8,9 @@ use anyhow::{Context, bail};
 use tierwatch_core::catalog::TargetCatalog;
 use tierwatch_core::compare::compare;
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
-use tierwatch_core::site::{CATALOG_FILE, DATA_DIR, render, results_file_name};
+use tierwatch_core::site::{
+    CATALOG_FILE, DATA_DIR, newer_stable_than_checked, render, results_file_name,
+};
 use tierwatch_core::timestamp::is_iso_date;
 
 use crate::files::read_json;
@@ -82,6 +84,20 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
     let data = args.out.join(DATA_DIR);
     copy_file(&results_path, &data.join(results_file_name(&results)))?;
     copy_file(&args.targets, &data.join(CATALOG_FILE))?;
+
+    if let Some(newer) = newer_stable_than_checked(&results) {
+        // In GitHub Actions the `::warning::` prefix puts the line on the
+        // run's summary page, where a maintainer sees it.
+        let prefix = if std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true") {
+            "::warning::"
+        } else {
+            "tierwatch: warning: "
+        };
+        eprintln!(
+            "{prefix}Rust {newer} is out but this run checked only older toolchains; \
+             move config/toolchains.toml forward"
+        );
+    }
 
     let since = changes.as_ref().map_or_else(String::new, |changes| {
         format!(
