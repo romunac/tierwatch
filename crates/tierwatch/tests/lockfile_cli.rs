@@ -165,3 +165,29 @@ fn lockfile_reports_the_checked_crates() {
             .contains("the results do not cover Rust 1.85; they cover 1.88")
     );
 }
+
+#[test]
+fn deny_failures_counts_only_the_locked_version() {
+    let dir = scratch_dir("lockfile-deny");
+    let lockfile = dir.join("Cargo.lock");
+    let results_file = dir.join("2026-12-14.json");
+    fs::write(&results_file, serde_json::to_string(&results()).unwrap()).unwrap();
+    let run = |lock: &str| {
+        fs::write(&lockfile, lock).unwrap();
+        tierwatch(&[
+            "lockfile",
+            "--lockfile",
+            path(&lockfile),
+            "--toolchain",
+            "1.88",
+            "--results",
+            path(&results_file),
+            "--deny-failures",
+        ])
+        .status
+        .code()
+    };
+    // lock_api 0.4.14 is not the failing 0.5.0, so nothing is denied.
+    assert_eq!(run(LOCKFILE), Some(0));
+    assert_eq!(run(&LOCKFILE.replace("0.4.14", "0.5.0")), Some(2));
+}

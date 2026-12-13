@@ -75,6 +75,22 @@ fn finish(result: anyhow::Result<String>) -> ExitCode {
     }
 }
 
+/// Like [`finish`], but `--deny-failures` turns a failing locked crate into
+/// its own exit status.
+fn finish_lockfile(args: &lockfile::LockfileArgs) -> ExitCode {
+    match lockfile::run(args) {
+        Ok(report) => {
+            println!("{}", report.text);
+            if args.deny_failures && report.locked_version_fails {
+                ExitCode::from(lockfile::EXIT_FAILURES)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(error) => finish(Err(error)),
+    }
+}
+
 fn main() -> ExitCode {
     match Cli::try_parse() {
         Err(error) => report_parse_error(&error),
@@ -85,7 +101,7 @@ fn main() -> ExitCode {
             Step::Matrix(args) => finish(matrix::run(&args)),
             Step::Merge(args) => finish(merge::run(&args)),
             Step::Site(args) => finish(site::run(&args)),
-            Step::Lockfile(args) => finish(lockfile::run(&args)),
+            Step::Lockfile(args) => finish_lockfile(&args),
         },
     }
 }

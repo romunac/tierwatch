@@ -35,6 +35,25 @@ pub struct LockfileArgs {
     /// A results file, or an https:// address of one
     #[arg(long, value_name = "FILE_OR_URL", default_value = LATEST_RESULTS_URL)]
     pub results: String,
+
+    /// Exit with status 2 if a crate at the locked version fails on one of
+    /// the targets, for use in CI
+    #[arg(long)]
+    pub deny_failures: bool,
+}
+
+/// Exit status of `tierwatch lockfile --deny-failures` when a locked crate
+/// fails.
+pub const EXIT_FAILURES: u8 = 2;
+
+/// The report as text, and whether a crate at its locked version fails.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockfileReport {
+    /// What to print.
+    pub text: String,
+    /// True when a crate that tierwatch checked at the locked version fails
+    /// on one of the targets.
+    pub locked_version_fails: bool,
 }
 
 /// `Cargo.lock` as far as tierwatch needs it.
@@ -65,13 +84,13 @@ fn from_crates_io(source: Option<&str>) -> bool {
     )
 }
 
-/// Builds the report and returns it as text for the terminal.
+/// Builds the report.
 ///
 /// # Errors
 ///
 /// Fails if the lockfile or the results cannot be read, or if the results
 /// do not cover the toolchain or a target.
-pub fn run(args: &LockfileArgs) -> anyhow::Result<String> {
+pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
     let lockfile: Lockfile = read_toml(&args.lockfile)?;
     let packages: Vec<LockedPackage> = lockfile
         .package
@@ -97,13 +116,15 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<String> {
     } else {
         args.targets.len()
     };
-    Ok(render(
-        &results,
-        &reports,
-        packages.len(),
-        &args.toolchain,
-        targets,
-    ))
+    // A failure of another version says nothing certain about the locked
+    // one, so only exact matches count.
+    let locked_version_fails = reports
+        .iter()
+        .any(|r| r.same_version() && !r.fails_on.is_empty());
+    Ok(LockfileReport {
+        text: render(&results, &reports, packages.len(), &args.toolchain, targets),
+        locked_version_fails,
+    })
 }
 
 fn load_results(source: &str) -> anyhow::Result<ResultsFile> {
