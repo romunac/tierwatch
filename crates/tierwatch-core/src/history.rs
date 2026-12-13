@@ -7,9 +7,11 @@
 //! going up or down.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use crate::compare::{CellChange, Comparison};
 use crate::matrix::ResultsFile;
 use crate::site::{Lookup, Verdict};
 
@@ -124,6 +126,73 @@ pub fn failing_streak<'a>(
     let streak = runs.iter().take_while(|run| fails(run)).count();
     let oldest = runs[..streak].last()?;
     Some((oldest.date.as_str(), streak))
+}
+
+/// A short Markdown summary of one run, for the run's page in GitHub
+/// Actions (`$GITHUB_STEP_SUMMARY`), so a maintainer sees the outcome
+/// without opening the site.
+#[must_use]
+pub fn markdown_summary(run: &RunSummary, changes: Option<&Comparison>) -> String {
+    let mut out = format!(
+        "## tierwatch run of {}\n\n{} of {} checks passed",
+        run.date, run.passed, run.expected_checks
+    );
+    if run.checks_with_result < run.expected_checks {
+        let _ = write!(
+            out,
+            "; {} have no result",
+            run.expected_checks - run.checks_with_result
+        );
+    }
+    out.push_str(".\n\n| Compiler | Crates that build on every target | Crates that fail somewhere |\n|---|---|---|\n");
+    for toolchain in &run.toolchains {
+        let failing = if toolchain.failing.is_empty() {
+            "none".to_owned()
+        } else {
+            toolchain.failing.join(", ")
+        };
+        let _ = writeln!(
+            out,
+            "| Rust {} | {} of {} | {failing} |",
+            toolchain.toolchain, toolchain.builds_everywhere, run.crates
+        );
+    }
+    if let Some(changes) = changes {
+        let _ = write!(
+            out,
+            "\nSince {}: {} newly failing, {} newly building.\n",
+            changes.previous_date,
+            changes.newly_failing.len(),
+            changes.newly_building.len()
+        );
+        for (cells, verb) in [
+            (&changes.newly_failing, "fails"),
+            (&changes.newly_building, "builds"),
+        ] {
+            for (krate, toolchain, targets) in by_crate_and_toolchain(cells) {
+                let _ = writeln!(out, "- {krate} on Rust {toolchain} now {verb} on {targets}");
+            }
+        }
+    }
+    out
+}
+
+/// Changed cells grouped by crate and toolchain, with their targets joined.
+fn by_crate_and_toolchain(cells: &[CellChange]) -> Vec<(&str, &str, String)> {
+    let mut groups: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+    for cell in cells {
+        match groups
+            .iter_mut()
+            .find(|(k, t, _)| *k == cell.crate_name && *t == cell.toolchain)
+        {
+            Some((_, _, targets)) => targets.push(&cell.target),
+            None => groups.push((&cell.crate_name, &cell.toolchain, vec![&cell.target])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(k, t, targets)| (k, t, targets.join(", ")))
+        .collect()
 }
 
 /// Sorts summaries newest first and drops repeated dates, keeping the first
@@ -250,6 +319,26 @@ mod tests {
         assert_eq!(failing_streak(&runs, "bytes", "1.100"), None);
         assert_eq!(failing_streak(&runs, "heapless", "1.88"), None);
         assert_eq!(failing_streak(&[], "bytes", "1.88"), None);
+    }
+
+    #[test]
+    fn the_markdown_summary_has_a_row_per_compiler_and_the_changes() {
+        let mut earlier = results("2026-12-07");
+        for result in &mut earlier.results {
+            result.outcome = Outcome::Pass;
+        }
+        let current = results("2026-12-14");
+        let changes = crate::compare::compare(&earlier, &current);
+        assert_eq!(
+            markdown_summary(&RunSummary::of(&current), Some(&changes)),
+            "## tierwatch run of 2026-12-14\n\n14 of 16 checks passed.\n\n\
+             | Compiler | Crates that build on every target | Crates that fail somewhere |\n\
+             |---|---|---|\n\
+             | Rust 1.100 | 2 of 2 | none |\n\
+             | Rust 1.88 | 1 of 2 | bytes |\n\
+             \nSince 2026-12-07: 1 newly failing, 0 newly building.\n\
+             - bytes on Rust 1.88 now fails on a-none\n"
+        );
     }
 
     #[test]

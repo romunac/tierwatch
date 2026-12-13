@@ -169,12 +169,14 @@ jobs:
         # The data branch holds every earlier results file next to this
         # week's, so the site can list what changed since the last run.
         # The Pages address of this repository, for sitemap.xml:
-        # https://<owner in lower case>.github.io/<repository>/.
+        # https://<owner in lower case>.github.io/<repository>/. The step
+        # summary shows the run's numbers on the workflow run's page.
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           repository="${GITHUB_REPOSITORY#*/}"
           target/release/tierwatch site --results data-branch/results --targets targets.json --out site \
-            --base-url "https://${owner}.github.io/${repository}/"
+            --base-url "https://${owner}.github.io/${repository}/" \
+            --step-summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site/

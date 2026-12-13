@@ -315,8 +315,15 @@ fn site_keeps_a_history_of_every_readable_run() {
         out.to_str().unwrap(),
         "--base-url",
         "https://example.org/tierwatch/",
+        "--step-summary",
+        dir.join("summary.md").to_str().unwrap(),
     ]);
     assert!(output.status.success());
+    let summary = fs::read_to_string(dir.join("summary.md")).unwrap();
+    assert!(
+        summary.starts_with("## tierwatch run of 2026-12-11\n"),
+        "{summary}"
+    );
     let sitemap = fs::read_to_string(out.join("sitemap.xml")).unwrap();
     assert!(sitemap.contains("<loc>https://example.org/tierwatch/history.html</loc>"));
     // The unreadable file is left out with a warning.

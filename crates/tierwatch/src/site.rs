@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use tierwatch_core::catalog::TargetCatalog;
 use tierwatch_core::compare::compare;
-use tierwatch_core::history::{HISTORY_FILE, RunSummary, newest_first};
+use tierwatch_core::history::{HISTORY_FILE, RunSummary, markdown_summary, newest_first};
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
 use tierwatch_core::site::{
     BaseUrl, CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked,
@@ -42,6 +42,11 @@ pub struct SiteArgs {
     /// sitemap.xml is written too, for submitting to search engines
     #[arg(long, value_name = "URL")]
     pub base_url: Option<BaseUrl>,
+
+    /// Append a short Markdown summary of the run to FILE, such as the step
+    /// summary file of a GitHub Actions job
+    #[arg(long, value_name = "FILE")]
+    pub step_summary: Option<PathBuf>,
 }
 
 /// Renders the site into `args.out` and copies the raw JSON next to it.
@@ -94,6 +99,12 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
     copy_file(&results_path, &data.join(LATEST_RESULTS_FILE))?;
     copy_file(&args.targets, &data.join(CATALOG_FILE))?;
     write_json(&data.join(HISTORY_FILE), &history, Layout::Pretty)?;
+    if let Some(path) = &args.step_summary {
+        let current = history.iter().find(|run| run.date == results.date);
+        if let Some(run) = current {
+            append_file(path, &markdown_summary(run, changes.as_ref()))?;
+        }
+    }
     if let Some(base) = &args.base_url {
         let paths: Vec<&str> = pages.iter().map(|p| p.path.as_str()).collect();
         write_file(
@@ -241,6 +252,18 @@ fn write_file(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
             .with_context(|| format!("could not create {}", parent.display()))?;
     }
     fs::write(path, contents).with_context(|| format!("could not write {}", path.display()))
+}
+
+/// Appends text to a file, creating it if needed.
+fn append_file(path: &Path, text: &str) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("could not open {}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .with_context(|| format!("could not write {}", path.display()))
 }
 
 fn copy_file(from: &Path, to: &Path) -> anyhow::Result<()> {
