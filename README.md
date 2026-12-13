@@ -274,6 +274,9 @@ JavaScript and no template engine: the pages are built in Rust in
 - **One page per build target** has a crate × toolchain grid, grouped as in
   `config/crates.toml`, an "Oldest passing" column, and for every cell that is not a
   plain build the first compiler error and its likely cause.
+- **One page per compiler** is for projects pinned on it: how many crates build on each
+  target, every crate that fails with its targets, likely cause and the release to try,
+  and the crates that build only once Cargo's MSRV-aware resolver is on.
 - **The crate list and one page per crate** answer the other question: on which targets
   and compilers does this crate build. Failing cells link to their error. When the checked
   release declares a `rust-version` newer than some compilers, the crate page names the

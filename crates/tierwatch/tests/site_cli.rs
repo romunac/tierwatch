@@ -144,7 +144,7 @@ fn site_renders_every_page_and_copies_the_data() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
         format!(
-            "wrote 15 pages for the run of 2026-12-11 to {}; \
+            "wrote 19 pages for the run of 2026-12-11 to {}; \
              since 2026-12-04: 0 newly failing, 1 newly building",
             out.display()
         )

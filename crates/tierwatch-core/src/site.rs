@@ -25,6 +25,10 @@ macro_rules! push {
     }};
 }
 
+mod toolchain_page;
+
+pub use toolchain_page::toolchain_page_path;
+
 /// The style sheet every page links to.
 pub const STYLE_SHEET: &str = include_str!("site.css");
 
@@ -379,6 +383,12 @@ pub fn render(
             )?,
         });
     }
+    for toolchain in &results.toolchains {
+        pages.push(Page {
+            path: toolchain_page_path(toolchain)?,
+            contents: toolchain_page::render_toolchain(results, toolchain, &entries, &lookup)?,
+        });
+    }
     pages.push(Page {
         path: CRATES_PAGE_PATH.to_owned(),
         contents: render_crate_list(results, &lookup)?,
@@ -413,7 +423,7 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 <header class="site">
 <p class="name"><a href="{root}index.html">tierwatch</a></p>
 <p class="tagline">Rust target support and old-compiler builds, checked weekly</p>
-<nav aria-label="Site"><a href="{root}index.html#targets">Targets</a> <a href="{root}{CRATES_PAGE_PATH}">Crates</a></nav>
+<nav aria-label="Site"><a href="{root}index.html#targets">Targets</a> <a href="{root}index.html#toolchains">Compilers</a> <a href="{root}{CRATES_PAGE_PATH}">Crates</a></nav>
 </header>
 <main id="main">
 {body}
@@ -570,6 +580,7 @@ fn render_index(
         escape(&catalog.nightly)
     );
 
+    body.push_str(&toolchains_html(results, lookup)?);
     body.push_str(&legend_html());
     body.push_str(
         "<h2 id=\"scope\">Not covered in version 1</h2>\n<ul>\n\
@@ -586,6 +597,38 @@ fn render_index(
         results,
         &body,
     ))
+}
+
+/// The front page's list of toolchains, each with how many crates build on
+/// every build target and a link to its page.
+fn toolchains_html(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<String, SiteError> {
+    let mut out = String::from(
+        "<h2 id=\"toolchains\">Pinned on an older compiler?</h2>\n\
+         <p>Each compiler has a page with the crates that fail with it, on which targets, why, \
+         and which release to try instead.</p>\n<ul class=\"changes\">\n",
+    );
+    for toolchain in &results.toolchains {
+        let everywhere = results
+            .crates
+            .iter()
+            .filter(|c| {
+                results
+                    .targets
+                    .iter()
+                    .all(|t| lookup.verdict(&c.name, t, toolchain) == Verdict::Builds)
+            })
+            .count();
+        push!(
+            out,
+            "<li><a href=\"{page}\">Rust {name}</a>: {everywhere} of {count} crates build on every \
+             build target</li>\n",
+            page = toolchain_page_path(toolchain)?,
+            name = escape(toolchain),
+            count = results.crates.len(),
+        );
+    }
+    out.push_str("</ul>\n");
+    Ok(out)
 }
 
 /// The "Changes since" section of the front page.
@@ -1630,6 +1673,8 @@ mod tests {
                 "index.html",
                 "style.css",
                 "targets/thumbv6m-none-eabi.html",
+                "toolchains/1.100.html",
+                "toolchains/1.88.html",
                 "crates.html",
                 "crates/bytes.html",
                 "crates/fixed.html"
@@ -1905,6 +1950,81 @@ mod tests {
         let quiet = crate::compare::compare(&current, &current);
         let pages = render(&current, Some(&quiet), &catalog()).unwrap();
         assert!(page(&pages, "index.html").contains("No crate went from building to failing"));
+    }
+
+    #[test]
+    fn toolchain_page_lists_failures_and_fallback_fixes() {
+        let mut results = with_older_releases(results());
+        results.crates.push(PinnedCrate {
+            name: "heapless".into(),
+            version: "0.9.4".into(),
+            declared_rust_version: None,
+            group: "Data".into(),
+            releases_for_older_toolchains: Vec::new(),
+        });
+        for mode in ResolveMode::ALL {
+            results
+                .results
+                .push(probe("heapless", "1.88", mode, Outcome::Pass));
+        }
+        let pages = render(&results, None, &catalog()).unwrap();
+        let toolchain = page(&pages, "toolchains/1.88.html");
+        assert!(toolchain.contains("<h1>Rust 1.88</h1>"));
+        assert!(toolchain.contains(
+            "<p>1 of the 3 crates build on all 1 build targets in both resolve modes.</p>"
+        ));
+        // bytes fails everywhere, with its cause and the release to try.
+        assert!(toolchain.contains(
+            r#"<a href="../crates/bytes.html">bytes</a> 1.0.0</strong> (declares Rust 1.90) fails on all 1 build targets."#
+        ), "{toolchain}");
+        assert!(toolchain.contains("<strong>Likely cause:</strong> The code uses"));
+        assert!(toolchain.contains("Try bytes 0.9.2, the newest release that declares support"));
+        // fixed needs the fallback resolver.
+        assert!(toolchain.contains("Crates that need the MSRV-aware resolver"));
+        assert!(toolchain.contains(
+            r#"<li><a href="../crates/fixed.html">fixed</a> 1.0.0 on all 1 build targets</li>"#
+        ));
+        assert!(
+            toolchain.contains(r#"<td class="v-fallback">2 of 3 build</td>"#),
+            "{toolchain}"
+        );
+
+        // 1.100 was not run: nothing fails, and the open checks are counted.
+        let newest = page(&pages, "toolchains/1.100.html");
+        assert!(newest.contains("None: no crate fails with Rust 1.100"));
+        assert!(newest.contains("3 crate and target pairs have no definite result"));
+        assert!(!newest.contains("MSRV-aware resolver</h2>"));
+
+        // The front page links every toolchain page.
+        let index = page(&pages, "index.html");
+        assert!(index.contains(
+            r#"<li><a href="toolchains/1.88.html">Rust 1.88</a>: 1 of 3 crates build on every build target</li>"#
+        ));
+        assert!(index.contains(r#"<a href="index.html#toolchains">Compilers</a>"#));
+    }
+
+    #[test]
+    fn toolchain_page_names_targets_when_only_some_fail() {
+        let mut results = results();
+        let other = "thumbv7em-none-eabihf";
+        results.targets.push(other.into());
+        for mode in ResolveMode::ALL {
+            let mut pass = probe("bytes", "1.88", mode, Outcome::Pass);
+            pass.target = other.into();
+            results.results.push(pass);
+        }
+        let pages = render(&results, None, &catalog()).unwrap();
+        let toolchain = page(&pages, "toolchains/1.88.html");
+        assert!(toolchain.contains(
+            r#"fails on <a href="../targets/thumbv6m-none-eabi.html#detail-bytes-1.88">thumbv6m-none-eabi</a>."#
+        ), "{toolchain}");
+    }
+
+    #[test]
+    fn a_bad_toolchain_name_is_refused() {
+        let mut results = results();
+        results.toolchains.push("../1.88".into());
+        assert!(render(&results, None, &catalog()).is_err());
     }
 
     #[test]
