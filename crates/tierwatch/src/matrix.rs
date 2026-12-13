@@ -12,11 +12,15 @@
 //!   crate.
 //!
 //! The job file is rewritten after each crate, so a job that runs out of
-//! time still leaves every finished result behind.
+//! time still leaves every finished result behind. A step that ends in an
+//! `infra-error`, such as a network hiccup while Cargo downloads, is tried
+//! once more after a short pause, so a passing glitch does not leave a hole
+//! in a week's results.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -308,23 +312,55 @@ impl CrateChecks<'_> {
     /// Writes the probe crate and its lockfile. Returns the outcome every
     /// check of this crate gets when there is no lockfile.
     fn prepare(&self, spec: &ProbeSpec, dir: &Path) -> Option<Outcome> {
-        let prepared =
-            write_probe_crate(spec, dir).and_then(|()| generate_lockfile(dir, self.timeout));
-        prepared.unwrap_or_else(|error| Some(infra_error(&error)))
+        retry_infra_error(
+            || {
+                let prepared = write_probe_crate(spec, dir)
+                    .and_then(|()| generate_lockfile(dir, self.timeout));
+                prepared.unwrap_or_else(|error| Some(infra_error(&error)))
+            },
+            |outcome| matches!(outcome, Some(Outcome::InfraError { .. })),
+            RETRY_PAUSE,
+        )
     }
 
     /// Runs `cargo check`. A problem running it is recorded, not raised, so
     /// one broken check never stops the other few thousand.
     fn check(&self, spec: &ProbeSpec, dir: &Path) -> (Outcome, Duration) {
-        cargo_check(
-            dir,
-            &spec.toolchain.to_string(),
-            &spec.target,
-            Some(self.build_dir),
-            self.timeout,
+        retry_infra_error(
+            || {
+                cargo_check(
+                    dir,
+                    &spec.toolchain.to_string(),
+                    &spec.target,
+                    Some(self.build_dir),
+                    self.timeout,
+                )
+                .unwrap_or_else(|error| (infra_error(&error), Duration::ZERO))
+            },
+            |(outcome, _)| matches!(outcome, Outcome::InfraError { .. }),
+            RETRY_PAUSE,
         )
-        .unwrap_or_else(|error| (infra_error(&error), Duration::ZERO))
     }
+}
+
+/// How long to wait before trying a step again after an `infra-error`.
+const RETRY_PAUSE: Duration = Duration::from_secs(10);
+
+/// Runs `step`, and once more after `pause` if `is_infra_error` says the
+/// first try hit a runner problem. The second try's outcome stands, so a
+/// problem that persists is still recorded. Timeouts and compile errors are
+/// never retried: they would take as long, or fail the same way, again.
+fn retry_infra_error<T>(
+    mut step: impl FnMut() -> T,
+    is_infra_error: impl Fn(&T) -> bool,
+    pause: Duration,
+) -> T {
+    let first = step();
+    if !is_infra_error(&first) {
+        return first;
+    }
+    thread::sleep(pause);
+    step()
 }
 
 fn infra_error(error: &anyhow::Error) -> Outcome {
@@ -348,6 +384,44 @@ mod tests {
             pick(&available, &["c", "a"], |x| x, "letter").unwrap(),
             ["a", "c"]
         );
+    }
+
+    #[test]
+    fn infra_errors_are_tried_once_more() {
+        let infra = || Outcome::InfraError {
+            message: "spurious network error".into(),
+        };
+        let is_infra = |o: &Outcome| matches!(o, Outcome::InfraError { .. });
+
+        // A passing glitch: the second try's pass stands.
+        let mut tries = vec![Outcome::Pass, infra()];
+        let outcome = retry_infra_error(|| tries.pop().unwrap(), is_infra, Duration::ZERO);
+        assert_eq!(outcome, Outcome::Pass);
+        assert_eq!(tries, Vec::new());
+
+        // A lasting problem is recorded after the second try.
+        let mut calls = 0;
+        let outcome = retry_infra_error(
+            || {
+                calls += 1;
+                infra()
+            },
+            is_infra,
+            Duration::ZERO,
+        );
+        assert_eq!((outcome, calls), (infra(), 2));
+
+        // Anything else is never retried.
+        let mut calls = 0;
+        let outcome = retry_infra_error(
+            || {
+                calls += 1;
+                Outcome::Timeout { seconds: 600 }
+            },
+            is_infra,
+            Duration::ZERO,
+        );
+        assert_eq!((outcome, calls), (Outcome::Timeout { seconds: 600 }, 1));
     }
 
     #[test]

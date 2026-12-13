@@ -210,9 +210,10 @@ target, the toolchain or the CI runner.
    target in both modes and writes one job file. It does the same steps as `probe`, but
    installs each target's standard library once, writes one lockfile per crate and mode
    for all targets (Cargo resolves without looking at the target), and shares one build
-   directory, so a dependency that many crates use is checked once per target. The job
-   file is rewritten after each crate, so a job that runs out of time still hands over
-   what it finished.
+   directory, so a dependency that many crates use is checked once per target. A step
+   that ends in an `infra-error`, such as a network hiccup, is tried once more after ten
+   seconds. The job file is rewritten after each crate, so a job that runs out of time
+   still hands over what it finished.
 3. **`tierwatch merge`** checks the job files against the plan and writes
    `results/<YYYY-MM-DD>.json`. It refuses results for a crate version other than the
    pinned one, results outside the plan and duplicates; checks with no result, for
