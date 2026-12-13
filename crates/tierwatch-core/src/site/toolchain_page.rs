@@ -16,6 +16,7 @@ use super::{
 use crate::ResolveMode;
 use crate::catalog::CatalogEntry;
 use crate::diagnose::Diagnosis;
+use crate::history::{RunSummary, failing_streak};
 use crate::matrix::{PinnedCrate, ResultsFile};
 
 /// Path of a toolchain's page, relative to the site's root.
@@ -77,6 +78,7 @@ pub(super) fn render_toolchain(
     toolchain: &str,
     entries: &HashMap<&str, &CatalogEntry>,
     lookup: &Lookup<'_>,
+    history: &[RunSummary],
 ) -> Result<String, SiteError> {
     let name = escape(toolchain);
     let crates: Vec<CrateOnToolchain<'_>> = results
@@ -135,7 +137,7 @@ pub(super) fn render_toolchain(
     } else {
         body.push_str("<ul class=\"details\">\n");
         for krate in failing {
-            body.push_str(&failing_item(results, krate, toolchain, lookup)?);
+            body.push_str(&failing_item(results, krate, toolchain, lookup, history)?);
         }
         body.push_str("</ul>\n");
     }
@@ -206,6 +208,7 @@ fn failing_item(
     krate: &CrateOnToolchain<'_>,
     toolchain: &str,
     lookup: &Lookup<'_>,
+    history: &[RunSummary],
 ) -> Result<String, SiteError> {
     let pinned = krate.krate;
     let mut item = format!(
@@ -249,8 +252,26 @@ fn failing_item(
     if !notes.is_empty() {
         push!(item, "<p class=\"cause\">{}</p>\n", notes.join(" "));
     }
+    if let Some(since) = since_text(history, &pinned.name, toolchain) {
+        push!(item, "<p class=\"note\">{since}</p>\n");
+    }
     item.push_str("</li>\n");
     Ok(item)
+}
+
+/// How long the crate has failed with this toolchain, from the history,
+/// as escaped HTML. `None` without a history that includes this run.
+fn since_text(history: &[RunSummary], krate: &str, toolchain: &str) -> Option<String> {
+    let (since, runs) = failing_streak(history, krate, toolchain)?;
+    let since = escape(since);
+    let date = format!("<time datetime=\"{since}\">{since}</time>");
+    Some(if runs == 1 && history.len() > 1 {
+        "New this run: it built in the run before.".to_owned()
+    } else if runs == history.len() {
+        format!("Fails in every run so far, the first of them on {date}.")
+    } else {
+        format!("Fails in every run since {date} ({runs} runs).")
+    })
 }
 
 /// "all 11 build targets", or the targets as links to the crate's details

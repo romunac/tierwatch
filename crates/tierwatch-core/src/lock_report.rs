@@ -10,6 +10,7 @@ use std::fmt;
 
 use crate::matrix::{ReleaseForToolchain, ResultsFile};
 use crate::site::{Lookup, Verdict};
+use crate::toolchain::RustVersion;
 
 /// One package from a `Cargo.lock`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,12 +106,19 @@ pub fn report(
     toolchain: &str,
     targets: &[String],
 ) -> Result<Vec<DependencyReport>, ReportError> {
-    if !results.toolchains.iter().any(|t| t == toolchain) {
+    // "1.88.1" and "1.88.0" mean the 1.88 the results checked: tierwatch
+    // checks the newest patch release of each minor release.
+    let Some(toolchain) = results
+        .toolchains
+        .iter()
+        .find(|t| same_release(t, toolchain))
+        .map(String::as_str)
+    else {
         return Err(ReportError::UnknownToolchain {
             asked: toolchain.to_owned(),
             checked: results.toolchains.clone(),
         });
-    }
+    };
     if let Some(unknown) = targets.iter().find(|t| !results.targets.contains(t)) {
         return Err(ReportError::UnknownTarget {
             asked: unknown.clone(),
@@ -163,6 +171,14 @@ pub fn report(
         });
     }
     Ok(reports)
+}
+
+/// True when both name the same minor release, such as `1.88` and `1.88.1`.
+fn same_release(checked: &str, asked: &str) -> bool {
+    match (checked.parse::<RustVersion>(), asked.parse::<RustVersion>()) {
+        (Ok(checked), Ok(asked)) => checked.release() == asked.release(),
+        _ => checked == asked,
+    }
 }
 
 /// crates.io's rule: names differ only in case and in `-` against `_` are
@@ -306,6 +322,14 @@ mod tests {
                 .to_string()
                 .starts_with("the results do not cover avr-none")
         );
+    }
+
+    #[test]
+    fn a_patch_release_matches_its_minor_release() {
+        let packages = [locked("lock_api", "0.5.0")];
+        let reports = report(&results(), &packages, "1.88.1", &[]).unwrap();
+        assert_eq!(reports[0].fails_on.len(), 2);
+        assert!(report(&results(), &packages, "1.89.0", &[]).is_err());
     }
 
     #[test]

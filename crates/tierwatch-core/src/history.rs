@@ -106,6 +106,26 @@ impl RunSummary {
     }
 }
 
+/// How long `krate` has failed with `toolchain`, going back through `runs`
+/// (newest first) from the newest: the oldest run of the unbroken streak of
+/// runs in which it fails somewhere, and how many runs the streak holds.
+/// `None` when it does not fail in the newest run.
+#[must_use]
+pub fn failing_streak<'a>(
+    runs: &'a [RunSummary],
+    krate: &str,
+    toolchain: &str,
+) -> Option<(&'a str, usize)> {
+    let fails = |run: &RunSummary| {
+        run.toolchains
+            .iter()
+            .any(|t| t.toolchain == toolchain && t.failing.iter().any(|name| name == krate))
+    };
+    let streak = runs.iter().take_while(|run| fails(run)).count();
+    let oldest = runs[..streak].last()?;
+    Some((oldest.date.as_str(), streak))
+}
+
 /// Sorts summaries newest first and drops repeated dates, keeping the first
 /// one given for a date.
 #[must_use]
@@ -211,6 +231,25 @@ mod tests {
             serde_json::to_string(&summary).unwrap(),
             r#"{"date":"2026-12-14","crates":2,"targets":2,"expected_checks":16,"checks_with_result":16,"passed":14,"toolchains":[{"toolchain":"1.100","builds_everywhere":2,"failing":[]},{"toolchain":"1.88","builds_everywhere":1,"failing":["bytes"]}]}"#
         );
+    }
+
+    #[test]
+    fn a_failing_streak_runs_back_to_the_last_build() {
+        let mut fixed = RunSummary::of(&results("2026-11-30"));
+        fixed.toolchains[1].failing.clear();
+        let runs = [
+            RunSummary::of(&results("2026-12-14")),
+            RunSummary::of(&results("2026-12-07")),
+            fixed,
+            RunSummary::of(&results("2026-11-23")),
+        ];
+        assert_eq!(
+            failing_streak(&runs, "bytes", "1.88"),
+            Some(("2026-12-07", 2))
+        );
+        assert_eq!(failing_streak(&runs, "bytes", "1.100"), None);
+        assert_eq!(failing_streak(&runs, "heapless", "1.88"), None);
+        assert_eq!(failing_streak(&[], "bytes", "1.88"), None);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use tierwatch_core::compare::compare;
 use tierwatch_core::history::{HISTORY_FILE, RunSummary, newest_first};
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
 use tierwatch_core::site::{
-    CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked, render, render_history,
+    CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked, render_with_history,
     results_file_name,
 };
 use tierwatch_core::timestamp::is_iso_date;
@@ -74,10 +74,9 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
         (None, None) => None,
     };
     let changes = previous.map(|previous| compare(&previous, &results));
-    let mut pages = render(&results, changes.as_ref(), &catalog)
-        .with_context(|| format!("rendering {}", results_path.display()))?;
     let history = history(&args.results, &results_path, &results)?;
-    pages.push(render_history(&history, &results).context("rendering the history page")?);
+    let pages = render_with_history(&results, changes.as_ref(), &catalog, &history)
+        .with_context(|| format!("rendering {}", results_path.display()))?;
 
     prepare_out_dir(&args.out)?;
     for page in &pages {

@@ -363,6 +363,34 @@ pub fn render(
     changes: Option<&Comparison>,
     catalog: &TargetCatalog,
 ) -> Result<Vec<Page>, SiteError> {
+    render_pages(results, changes, catalog, &[])
+}
+
+/// Like [`render`], with the history of earlier runs: adds the history page
+/// and says on each compiler page how long a failing crate has failed.
+/// `history` is newest first and should include `results` itself, as
+/// [`RunSummary::of`] summarises it.
+///
+/// # Errors
+///
+/// Fails if a build target's or crate's name cannot be a file name.
+pub fn render_with_history(
+    results: &ResultsFile,
+    changes: Option<&Comparison>,
+    catalog: &TargetCatalog,
+    history: &[RunSummary],
+) -> Result<Vec<Page>, SiteError> {
+    let mut pages = render_pages(results, changes, catalog, history)?;
+    pages.push(render_history(history, results)?);
+    Ok(pages)
+}
+
+fn render_pages(
+    results: &ResultsFile,
+    changes: Option<&Comparison>,
+    catalog: &TargetCatalog,
+    history: &[RunSummary],
+) -> Result<Vec<Page>, SiteError> {
     let lookup = Lookup::new(results);
     let entries: HashMap<&str, &CatalogEntry> = catalog
         .targets
@@ -394,7 +422,9 @@ pub fn render(
     for toolchain in &results.toolchains {
         pages.push(Page {
             path: toolchain_page_path(toolchain)?,
-            contents: toolchain_page::render_toolchain(results, toolchain, &entries, &lookup)?,
+            contents: toolchain_page::render_toolchain(
+                results, toolchain, &entries, &lookup, history,
+            )?,
         });
     }
     pages.push(Page {
@@ -511,6 +541,7 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 <title>{title}</title>
 <meta name="description" content="Which Rust targets work, and which popular no_std crates still build on older Rust compilers. Checked every week.">
 <link rel="stylesheet" href="{root}{STYLE_SHEET_PATH}">
+<link rel="icon" href="data:,">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the results</a>
@@ -2239,6 +2270,37 @@ mod tests {
         ), "{html}");
         assert!(html.contains(r#"<a href="history.html">History</a>"#));
         assert!(html.contains(r#"<a href="data/history.json">"#));
+    }
+
+    #[test]
+    fn compiler_pages_say_how_long_a_crate_has_failed() {
+        let latest = results();
+        let mut older = results();
+        older.date = "2026-12-04".into();
+        let both = [RunSummary::of(&latest), RunSummary::of(&older)];
+        let pages = render_with_history(&latest, None, &catalog(), &both).unwrap();
+        let toolchain = page(&pages, "toolchains/1.88.html");
+        assert!(toolchain.contains(
+            r#"Fails in every run so far, the first of them on <time datetime="2026-12-04">2026-12-04</time>."#
+        ), "{toolchain}");
+        assert!(pages.iter().any(|p| p.path == "history.html"));
+
+        // bytes built in the older run, so its failure is new.
+        let mut built = RunSummary::of(&older);
+        for t in &mut built.toolchains {
+            t.failing.clear();
+        }
+        let pages =
+            render_with_history(&latest, None, &catalog(), &[both[0].clone(), built]).unwrap();
+        assert!(
+            page(&pages, "toolchains/1.88.html")
+                .contains("New this run: it built in the run before.")
+        );
+
+        // Without a history the page says nothing about it.
+        let pages = render(&latest, None, &catalog()).unwrap();
+        let without = page(&pages, "toolchains/1.88.html");
+        assert!(!without.contains("Fails in every run") && !without.contains("New this run"));
     }
 
     #[test]

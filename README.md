@@ -277,8 +277,8 @@ JavaScript and no template engine: the pages are built in Rust in
   plain build the first compiler error and its likely cause.
 - **One page per compiler** is for projects pinned on it: when it came out, how many
   crates build on each target, every crate that fails with its targets, likely cause and
-  the release to try, and the crates that build only once Cargo's MSRV-aware resolver is
-  on. Release dates follow Rust's six-week schedule, so no network is needed. When a newer
+  the release to try, how many weekly runs in a row it has failed, and the crates that
+  build only once Cargo's MSRV-aware resolver is on. Release dates follow Rust's six-week schedule, so no network is needed. When a newer
   stable Rust is out than any checked compiler, the front page says so and
   `tierwatch site` prints a warning, as a reminder to move `config/toolchains.toml`
   forward.
