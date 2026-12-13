@@ -366,7 +366,8 @@ lock_api 0.4.14: tierwatch checked 0.5.0 (declares Rust 1.95), which fails on th
 
 It reads <https://romunac.github.io/tierwatch/data/latest.json> with curl, or a results
 file given with `--results`. With `--deny-failures` it exits with status 2 when a crate
-at exactly the locked version fails on one of the targets, so a CI job can stop on it. Only packages from crates.io count, and they are matched by
+at exactly the locked version fails on one of the targets, so a CI job can stop on it. With
+`--json` it prints the same report as JSON for other tools. Only packages from crates.io count, and they are matched by
 name: tierwatch checks the newest release of each crate, so the line says when your
 version is a different one.
 

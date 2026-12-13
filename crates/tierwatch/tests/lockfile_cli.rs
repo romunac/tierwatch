@@ -191,3 +191,37 @@ fn deny_failures_counts_only_the_locked_version() {
     assert_eq!(run(LOCKFILE), Some(0));
     assert_eq!(run(&LOCKFILE.replace("0.4.14", "0.5.0")), Some(2));
 }
+
+#[test]
+fn json_output_lists_the_checked_dependencies() {
+    let dir = scratch_dir("lockfile-json");
+    let lockfile = dir.join("Cargo.lock");
+    let results_file = dir.join("2026-12-14.json");
+    fs::write(&lockfile, LOCKFILE).unwrap();
+    fs::write(&results_file, serde_json::to_string(&results()).unwrap()).unwrap();
+    let output = tierwatch(&[
+        "lockfile",
+        "--lockfile",
+        path(&lockfile),
+        "--toolchain",
+        "1.88",
+        "--target",
+        "thumbv6m-none-eabi",
+        "--results",
+        path(&results_file),
+        "--json",
+    ]);
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["results_date"], "2026-12-14");
+    assert_eq!(report["targets"], serde_json::json!(["thumbv6m-none-eabi"]));
+    assert_eq!(report["crates_io_packages"], 3);
+    let lock_api = &report["dependencies"][1];
+    assert_eq!(lock_api["name"], "lock_api");
+    assert_eq!(lock_api["checked_version"], "0.5.0");
+    assert_eq!(
+        lock_api["fails_on"],
+        serde_json::json!(["thumbv6m-none-eabi"])
+    );
+    assert_eq!(lock_api["release_for_toolchain"]["version"], "0.4.14");
+}

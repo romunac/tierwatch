@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tierwatch_core::lock_report::{DependencyReport, LockedPackage, report};
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
 
@@ -40,6 +40,25 @@ pub struct LockfileArgs {
     /// the targets, for use in CI
     #[arg(long)]
     pub deny_failures: bool,
+
+    /// Print the report as JSON instead of text
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The report as `--json` prints it.
+#[derive(Serialize)]
+struct JsonReport<'a> {
+    /// Date of the weekly run the results come from.
+    results_date: &'a str,
+    /// The toolchain as given.
+    toolchain: &'a str,
+    /// The targets the report covers.
+    targets: &'a [String],
+    /// How many crates.io packages the lockfile has.
+    crates_io_packages: usize,
+    /// One entry per locked package that tierwatch checks.
+    dependencies: &'a [DependencyReport],
 }
 
 /// Exit status of `tierwatch lockfile --deny-failures` when a locked crate
@@ -121,8 +140,25 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
     let locked_version_fails = reports
         .iter()
         .any(|r| r.same_version() && !r.fails_on.is_empty());
+    let text = if args.json {
+        let targets: &[String] = if args.targets.is_empty() {
+            &results.targets
+        } else {
+            &args.targets
+        };
+        serde_json::to_string_pretty(&JsonReport {
+            results_date: &results.date,
+            toolchain: &args.toolchain,
+            targets,
+            crates_io_packages: packages.len(),
+            dependencies: &reports,
+        })
+        .context("writing the report as JSON")?
+    } else {
+        render(&results, &reports, packages.len(), &args.toolchain, targets)
+    };
     Ok(LockfileReport {
-        text: render(&results, &reports, packages.len(), &args.toolchain, targets),
+        text,
         locked_version_fails,
     })
 }

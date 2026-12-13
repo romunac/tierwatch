@@ -8,6 +8,8 @@
 
 use std::fmt;
 
+use serde::Serialize;
+
 use crate::matrix::{ReleaseForToolchain, ResultsFile};
 use crate::site::{Lookup, Verdict};
 use crate::toolchain::RustVersion;
@@ -22,7 +24,10 @@ pub struct LockedPackage {
 }
 
 /// What the results say about one locked package that tierwatch checks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serialised as is by `tierwatch lockfile --json`, so its fields are a
+/// public interface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DependencyReport {
     /// Package name.
     pub name: String,
