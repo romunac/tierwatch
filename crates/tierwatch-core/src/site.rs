@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use crate::catalog::{CatalogEntry, TargetCatalog, Tracking};
 use crate::compare::{CellChange, Comparison};
 use crate::diagnose::{Cause, Diagnosis};
-use crate::matrix::{PinnedCrate, ResultsFile};
+use crate::matrix::{PinnedCrate, ReleaseForToolchain, ResultsFile};
 use crate::{Outcome, ProbeResult, ResolveMode};
 
 /// Appends formatted text to a `String`.
@@ -1028,11 +1028,12 @@ fn cause_notes(
         if let Some(declared) = diagnosis.declared_newer {
             notes.push(format!(
                 "{name} {version} declares <code>rust-version = \"{declared}\"</code>, newer than \
-                 Rust {toolchain}, so this failure is expected: use Rust {declared} or newer, or \
-                 an older release of {name}.",
+                 Rust {toolchain_text}, so this failure is expected: use Rust {declared} or newer, \
+                 or {older}.",
                 name = escape(&krate.name),
                 version = escape(&krate.version),
-                toolchain = escape(toolchain),
+                toolchain_text = escape(toolchain),
+                older = older_release_text(krate, toolchain),
             ));
         }
         // A target-specific cause already says why other targets differ.
@@ -1183,6 +1184,94 @@ fn declared_text(krate: &PinnedCrate) -> String {
         .map_or_else(|| "None".to_owned(), escape)
 }
 
+/// The newest release of `krate` that declares support for `toolchain`, as
+/// the versions step found it, if it looked.
+fn release_for<'a>(krate: &'a PinnedCrate, toolchain: &str) -> Option<&'a ReleaseForToolchain> {
+    krate
+        .releases_for_older_toolchains
+        .iter()
+        .find(|r| r.toolchain == toolchain)
+}
+
+/// "`lock_api` 0.4.14" or "an older release of `lock_api`", as escaped HTML, to
+/// finish "use Rust 1.95 or newer, or ...". Names the release only when the
+/// results file says which one declares support for `toolchain`.
+fn older_release_text(krate: &PinnedCrate, toolchain: &str) -> String {
+    let name = escape(&krate.name);
+    match release_for(krate, toolchain) {
+        Some(ReleaseForToolchain {
+            version: Some(version),
+            ..
+        }) => format!(
+            "{name} {version}, the newest release that declares support for Rust {toolchain} \
+             (tierwatch has not checked it)",
+            version = escape(version),
+            toolchain = escape(toolchain),
+        ),
+        Some(ReleaseForToolchain { version: None, .. }) => format!(
+            "a release of {name} older than any that declares a <code>rust-version</code> \
+             (none declares Rust {} or older)",
+            escape(toolchain)
+        ),
+        None => format!("an older release of {name}"),
+    }
+}
+
+/// The crate page's list of releases that declare support for toolchains
+/// the checked release does not, with toolchains that share a release
+/// merged: "Rust 1.92 and 1.88: 1.30.0 (declares 1.85)". Escaped HTML, or
+/// empty when there is nothing to list.
+fn older_releases_html(krate: &PinnedCrate) -> String {
+    let mut groups: Vec<(Vec<&str>, &ReleaseForToolchain)> = Vec::new();
+    for release in &krate.releases_for_older_toolchains {
+        match groups.iter_mut().find(|(_, r)| {
+            r.version == release.version && r.declared_rust_version == release.declared_rust_version
+        }) {
+            Some((toolchains, _)) => toolchains.push(&release.toolchain),
+            None => groups.push((vec![&release.toolchain], release)),
+        }
+    }
+    if groups.is_empty() {
+        return String::new();
+    }
+    let name = escape(&krate.name);
+    let mut items = String::new();
+    for (toolchains, release) in groups {
+        let toolchains: Vec<String> = toolchains.iter().map(|t| escape(t)).collect();
+        let toolchains = match toolchains.as_slice() {
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => continue,
+        };
+        let release_text = match (&release.version, &release.declared_rust_version) {
+            (Some(version), Some(declared)) => format!(
+                "<a href=\"https://crates.io/crates/{name}/{v}\">{v}</a> (declares {d})",
+                v = escape(version),
+                d = escape(declared),
+            ),
+            (Some(version), None) => format!(
+                "<a href=\"https://crates.io/crates/{name}/{v}\">{v}</a> (declares no \
+                 <code>rust-version</code>)",
+                v = escape(version),
+            ),
+            (None, _) => "no release declares support".to_owned(),
+        };
+        push!(items, "<li>Rust {toolchains}: {release_text}</li>\n");
+    }
+    format!(
+        "<h2 id=\"older\">On older compilers</h2>\n\
+         <p>{name} {version} declares a <code>rust-version</code> newer than some of the checked \
+         compilers. The newest release that declares support for each of them, from the \
+         crates.io index:</p>\n<ul class=\"older\">\n{items}</ul>\n\
+         <p class=\"note\">tierwatch checks only {name} {version}, so these releases are where \
+         a project pinned on an older compiler can look first, not tested results. With \
+         <code>incompatible-rust-versions = \"fallback\"</code>, Cargo picks the same release \
+         when your version requirement allows it and your package declares that compiler as \
+         its <code>rust-version</code>.</p>\n",
+        version = escape(&krate.version),
+    )
+}
+
 /// One crate's page: a target x toolchain grid.
 fn render_crate(
     results: &ResultsFile,
@@ -1280,6 +1369,7 @@ fn render_crate(
         "<p class=\"note\">Each cell combines both resolve modes; \
          <a href=\"../index.html#legend\">how to read the results</a>.</p>\n"
     );
+    body.push_str(&older_releases_html(krate));
     Ok(layout(
         &format!("{} | tierwatch", krate.name),
         "../",
@@ -1483,6 +1573,7 @@ mod tests {
             version: "1.0.0".into(),
             declared_rust_version: Some("1.90".into()),
             group: group.into(),
+            releases_for_older_toolchains: Vec::new(),
         };
         // bytes: fails on 1.88 in both modes. fixed: builds only with the
         // fallback resolver. 1.100 was not run.
@@ -1647,6 +1738,75 @@ mod tests {
             .unwrap();
         assert!(fixed.contains("Likely cause:"));
         assert!(!fixed.contains("so this failure is expected"));
+    }
+
+    fn with_older_releases(mut results: ResultsFile) -> ResultsFile {
+        let bytes = &mut results.crates[0];
+        bytes.releases_for_older_toolchains = vec![ReleaseForToolchain {
+            toolchain: "1.88".into(),
+            version: Some("0.9.2".into()),
+            declared_rust_version: Some("1.85".into()),
+        }];
+        for result in &mut results.results {
+            result.declared_rust_version = Some("1.90".into());
+        }
+        results
+    }
+
+    #[test]
+    fn expected_failures_name_the_release_that_declares_the_toolchain() {
+        let pages = render(&with_older_releases(results()), None, &catalog()).unwrap();
+        let target = page(&pages, "targets/thumbv6m-none-eabi.html");
+        assert!(
+            target.contains(
+                "use Rust 1.90 or newer, or bytes 0.9.2, the newest release that declares support \
+                 for Rust 1.88 (tierwatch has not checked it)."
+            ),
+            "{target}"
+        );
+    }
+
+    #[test]
+    fn crate_page_lists_releases_for_older_compilers() {
+        let mut results = with_older_releases(results());
+        results.toolchains.push("1.85".into());
+        results.crates[0].releases_for_older_toolchains.extend([
+            ReleaseForToolchain {
+                toolchain: "1.85".into(),
+                version: Some("0.9.2".into()),
+                declared_rust_version: Some("1.85".into()),
+            },
+            ReleaseForToolchain {
+                toolchain: "1.78".into(),
+                version: None,
+                declared_rust_version: None,
+            },
+        ]);
+        let pages = render(&results, None, &catalog()).unwrap();
+        let bytes = page(&pages, "crates/bytes.html");
+        assert!(
+            bytes.contains("<h2 id=\"older\">On older compilers</h2>"),
+            "{bytes}"
+        );
+        assert!(bytes.contains(
+            "<li>Rust 1.88 and 1.85: <a href=\"https://crates.io/crates/bytes/0.9.2\">0.9.2</a> \
+             (declares 1.85)</li>"
+        ));
+        assert!(bytes.contains("<li>Rust 1.78: no release declares support</li>"));
+        assert!(bytes.contains("tierwatch checks only bytes 1.0.0"));
+        // A crate whose checked release supports every compiler has no list.
+        assert!(!page(&pages, "crates/fixed.html").contains("On older compilers"));
+    }
+
+    #[test]
+    fn expected_failures_without_a_known_older_release_stay_general() {
+        let mut results = results();
+        for result in &mut results.results {
+            result.declared_rust_version = Some("1.90".into());
+        }
+        let pages = render(&results, None, &catalog()).unwrap();
+        let target = page(&pages, "targets/thumbv6m-none-eabi.html");
+        assert!(target.contains("use Rust 1.90 or newer, or an older release of bytes."));
     }
 
     #[test]

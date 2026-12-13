@@ -119,6 +119,7 @@ fn versions_pins_the_newest_release() {
             version: "0.9.4".into(),
             declared_rust_version: Some("1.88".into()),
             group: "Collections".into(),
+            releases_for_older_toolchains: Vec::new(),
         }]
     );
     assert!(file.picked_at.ends_with('Z'), "{}", file.picked_at);

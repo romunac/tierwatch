@@ -159,7 +159,7 @@ impl Diagnosis {
 ///
 /// Only major and minor count: `1.85.1` is not newer than toolchain `1.85`,
 /// which rustup reads as the newest 1.85 patch release.
-fn newer_than(declared: RustVersion, toolchain: RustVersion) -> bool {
+pub(crate) fn newer_than(declared: RustVersion, toolchain: RustVersion) -> bool {
     declared.release() > toolchain.release()
 }
 

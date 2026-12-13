@@ -161,6 +161,7 @@ mod tests {
                 version: version.into(),
                 declared_rust_version: None,
                 group: "Collections".into(),
+                releases_for_older_toolchains: Vec::new(),
             }],
             expected_checks: 0,
             summary: BTreeMap::new(),

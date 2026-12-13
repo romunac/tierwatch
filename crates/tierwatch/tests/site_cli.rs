@@ -82,6 +82,7 @@ fn results() -> ResultsFile {
             version: "0.9.4".into(),
             declared_rust_version: Some("1.87".into()),
             group: "Collections".into(),
+            releases_for_older_toolchains: Vec::new(),
         }],
         expected_checks: 88,
         summary: BTreeMap::from([

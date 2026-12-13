@@ -202,7 +202,10 @@ target, the toolchain or the CI runner.
 
 1. **`tierwatch versions`** reads each crate's crates.io index file once and pins its
    newest release in `versions.json`. Every later job checks exactly these versions, so a
-   release published during the run cannot split the results.
+   release published during the run cannot split the results. When a release declares a
+   `rust-version` newer than some of the toolchains, it also records, for each of them, the
+   newest release that declares support for it, so the site can say which release a team
+   pinned on that compiler can try first. tierwatch does not check those older releases.
 2. **`tierwatch matrix`**, one job per toolchain, checks every pinned crate on every build
    target in both modes and writes one job file. It does the same steps as `probe`, but
    installs each target's standard library once, writes one lockfile per crate and mode
@@ -230,7 +233,14 @@ run of the Rust 1.88 job only, so the other three toolchains are missing:
   "toolchains": ["1.100", "1.96", "1.92", "1.88"],
   "targets": ["thumbv6m-none-eabi", "..."],
   "crates": [
-    { "name": "embedded-hal", "version": "1.0.0", "declared_rust_version": "1.60", "group": "Embedded interfaces" }
+    { "name": "embedded-hal", "version": "1.0.0", "declared_rust_version": "1.60", "group": "Embedded interfaces" },
+    {
+      "name": "lock_api", "version": "0.5.0", "declared_rust_version": "1.95", "group": "Concurrency and async",
+      "releases_for_older_toolchains": [
+        { "toolchain": "1.92", "version": "0.4.14", "declared_rust_version": "1.71.0" },
+        { "toolchain": "1.88", "version": "0.4.14", "declared_rust_version": "1.71.0" }
+      ]
+    }
   ],
   "expected_checks": 4400,
   "summary": { "pass": 1046, "compile-error": 54, "missing": 3300 },
@@ -239,7 +249,10 @@ run of the Rust 1.88 job only, so the other three toolchains are missing:
 }
 ```
 
-`format` changes whenever a change could break a reader. `results` is sorted by crate,
+`releases_for_older_toolchains` appears only on crates whose checked release declares a
+`rust-version` newer than some toolchains; its `version` is `null` when no release
+declares support. Files from before 14 December 2026 never have it. `format` changes
+whenever a change could break a reader. `results` is sorted by crate,
 target, toolchain and mode, in the order of the lists above it.
 
 **Run time and cost.** One job per toolchain, rather than one per target and toolchain
@@ -262,7 +275,10 @@ JavaScript and no template engine: the pages are built in Rust in
   `config/crates.toml`, an "Oldest passing" column, and for every cell that is not a
   plain build the first compiler error and its likely cause.
 - **The crate list and one page per crate** answer the other question: on which targets
-  and compilers does this crate build. Failing cells link to their error.
+  and compilers does this crate build. Failing cells link to their error. When the checked
+  release declares a `rust-version` newer than some compilers, the crate page names the
+  newest release that declares support for each of them, such as `lock_api` 0.4.14 for
+  Rust 1.92 and 1.88, and the failure details point to it.
 - **`data/`** holds the results file and `targets.json` exactly as the run wrote them.
 
 **Changes since the previous run.** Given a directory, `tierwatch site` compares the

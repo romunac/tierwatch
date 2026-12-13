@@ -13,6 +13,9 @@ use std::str::FromStr;
 use semver::Version;
 use serde::Deserialize;
 
+use crate::diagnose::newer_than;
+use crate::toolchain::RustVersion;
+
 /// Base URL of crates.io's sparse index.
 pub const SPARSE_INDEX_URL: &str = "https://index.crates.io";
 
@@ -181,6 +184,29 @@ pub fn newest_release(releases: &[Release]) -> Option<&Release> {
         .max_by(|a, b| a.version.cmp(&b.version))
 }
 
+/// The newest release that declares support for `toolchain`: not yanked,
+/// not a pre-release, and with a declared `rust-version` no newer than the
+/// toolchain.
+///
+/// A release that declares no `rust-version` counts as supporting every
+/// toolchain, as it does for Cargo's Rust-version-aware resolver. A release
+/// whose `rust-version` does not parse is skipped, so a malformed value is
+/// never offered as a fit. Only major and minor count, as in
+/// [`Diagnosis`](crate::diagnose::Diagnosis): `1.85.1` fits toolchain `1.85`.
+#[must_use]
+pub fn newest_release_for(releases: &[Release], toolchain: RustVersion) -> Option<&Release> {
+    releases
+        .iter()
+        .filter(|release| !release.yanked && release.version.pre.is_empty())
+        .filter(|release| match release.rust_version.as_deref() {
+            None => true,
+            Some(declared) => declared
+                .parse::<RustVersion>()
+                .is_ok_and(|declared| !newer_than(declared, toolchain)),
+        })
+        .max_by(|a, b| a.version.cmp(&b.version))
+}
+
 /// The release with exactly this version, if the index lists it.
 #[must_use]
 pub fn find_release<'a>(releases: &'a [Release], version: &Version) -> Option<&'a Release> {
@@ -266,6 +292,49 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(newest_release(&only_bad), None);
+    }
+
+    #[test]
+    fn newest_release_for_a_toolchain_respects_the_declared_rust_version() {
+        // Trimmed from the real lock_api index file, fetched 2026-12-13.
+        let releases = parse_index_file(concat!(
+            r#"{"vers":"0.4.10"}"#,
+            "\n",
+            r#"{"vers":"0.4.13","rust_version":"1.64.0"}"#,
+            "\n",
+            r#"{"vers":"0.4.14","rust_version":"1.71.0"}"#,
+            "\n",
+            r#"{"vers":"0.4.15","rust_version":"1.71.0","yanked":true}"#,
+            "\n",
+            r#"{"vers":"0.5.0-rc.1","rust_version":"1.80"}"#,
+            "\n",
+            r#"{"vers":"0.5.0","rust_version":"1.95"}"#,
+        ))
+        .unwrap();
+        let fit = |toolchain: &str| {
+            newest_release_for(&releases, toolchain.parse().unwrap())
+                .map(|release| release.version.to_string())
+        };
+        assert_eq!(fit("1.100").as_deref(), Some("0.5.0"));
+        assert_eq!(fit("1.95").as_deref(), Some("0.5.0"));
+        assert_eq!(fit("1.88").as_deref(), Some("0.4.14"));
+        assert_eq!(fit("1.71").as_deref(), Some("0.4.14"));
+        assert_eq!(fit("1.70").as_deref(), Some("0.4.13"));
+        // Releases with no rust-version fit every toolchain.
+        assert_eq!(fit("1.50").as_deref(), Some("0.4.10"));
+    }
+
+    #[test]
+    fn malformed_rust_versions_never_fit() {
+        let releases = parse_index_file(concat!(
+            r#"{"vers":"1.0.0","rust_version":"1.60"}"#,
+            "\n",
+            r#"{"vers":"1.1.0","rust_version":"soon"}"#,
+        ))
+        .unwrap();
+        let fit = newest_release_for(&releases, "1.88".parse().unwrap()).unwrap();
+        assert_eq!(fit.version, Version::new(1, 0, 0));
+        assert!(newest_release_for(&releases, "1.59".parse().unwrap()).is_none());
     }
 
     #[test]

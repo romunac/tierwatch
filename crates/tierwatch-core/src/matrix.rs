@@ -33,6 +33,29 @@ pub struct PinnedCrate {
     pub declared_rust_version: Option<String>,
     /// Heading the crate appears under on the site.
     pub group: String,
+    /// For each checked toolchain older than `declared_rust_version`, the
+    /// newest release that declares support for it, read from the same
+    /// index file. tierwatch does not check these releases; they say where
+    /// a team pinned on that toolchain could look first.
+    ///
+    /// Empty when the checked release declares no `rust-version` or supports
+    /// every checked toolchain, and in files written before this field
+    /// existed (December 2026).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub releases_for_older_toolchains: Vec<ReleaseForToolchain>,
+}
+
+/// The newest release of a crate that declares support for one toolchain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseForToolchain {
+    /// The toolchain, such as `1.88`.
+    pub toolchain: String,
+    /// The newest release that is not yanked or a pre-release and declares
+    /// a `rust-version` no newer than the toolchain, or declares none.
+    /// `null` when no release does.
+    pub version: Option<String>,
+    /// That release's declared `rust-version`, if it has one.
+    pub declared_rust_version: Option<String>,
 }
 
 /// The crate versions for one weekly run.
@@ -326,6 +349,7 @@ mod tests {
             version: version.into(),
             declared_rust_version: None,
             group: "Test".into(),
+            releases_for_older_toolchains: Vec::new(),
         }
     }
 
