@@ -335,6 +335,31 @@ deployment → Source: GitHub Actions**; until then it fails while the results a
 saved. GitHub Free publishes Pages from public repositories only; from a private
 repository it needs a paid plan such as GitHub Pro, and the site is public either way.
 
+### Checking your own project
+
+`tierwatch lockfile` reads your project's `Cargo.lock` and says what the newest weekly
+results say about the crates in it that tierwatch checks, for the compiler you are pinned
+on and, if you name them, your targets:
+
+```sh
+cargo install --git https://github.com/romunac/tierwatch tierwatch
+tierwatch lockfile --toolchain 1.88 --target thumbv7em-none-eabihf
+```
+
+```text
+Weekly run of 2026-12-12, Rust 1.88, 1 target: 2 of the 38 crates.io packages in the lockfile are among the 50 crates tierwatch checks.
+
+heapless 0.8.0: tierwatch checked 0.9.4 (declares Rust 1.88), which builds on thumbv7em-none-eabihf.
+
+lock_api 0.4.14: tierwatch checked 0.5.0 (declares Rust 1.95), which fails on thumbv7em-none-eabihf.
+  The newest release that declares support for Rust 1.88 is 0.4.14, the one you have; tierwatch has not checked it.
+```
+
+It reads <https://romunac.github.io/tierwatch/data/latest.json> with curl, or a results
+file given with `--results`. Only packages from crates.io count, and they are matched by
+name: tierwatch checks the newest release of each crate, so the line says when your
+version is a different one.
+
 ## Repository layout
 
 ```text

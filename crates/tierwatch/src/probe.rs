@@ -205,6 +205,17 @@ fn pick_release<'a>(
 pub(crate) fn fetch_index(crate_name: &CrateName, work_dir: &Path) -> anyhow::Result<String> {
     let url = crate_name.index_url();
     let file = work_dir.join("index.txt");
+    match curl_get(&url, &file)?.as_str() {
+        "200" => fs::read_to_string(&file)
+            .with_context(|| format!("could not read the index file fetched from {url}")),
+        "404" => bail!("{crate_name} is not on crates.io ({url} returned 404)"),
+        code => bail!("could not fetch {url}: HTTP status {code}"),
+    }
+}
+
+/// Downloads `url` into `file` with curl and returns the HTTP status code,
+/// such as `200`. Fails only if curl cannot run or reach the server.
+pub(crate) fn curl_get(url: &str, file: &Path) -> anyhow::Result<String> {
     let output = Command::new("curl")
         .args(["--silent", "--show-error", "--location"])
         .args(["--max-time", INDEX_FETCH_TIMEOUT_SECONDS])
@@ -212,22 +223,17 @@ pub(crate) fn fetch_index(crate_name: &CrateName, work_dir: &Path) -> anyhow::Re
         // timeout or an HTTP 5xx, never a 404.
         .args(["--retry", "2"])
         .args(["--write-out", "%{http_code}", "--output"])
-        .arg(&file)
-        .arg(&url)
+        .arg(file)
+        .arg(url)
         .output()
-        .context("could not start curl to fetch the crates.io index; is curl installed?")?;
+        .with_context(|| format!("could not start curl to fetch {url}; is curl installed?"))?;
     if !output.status.success() {
         bail!(
             "could not fetch {url}: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    match String::from_utf8_lossy(&output.stdout).trim() {
-        "200" => fs::read_to_string(&file)
-            .with_context(|| format!("could not read the index file fetched from {url}")),
-        "404" => bail!("{crate_name} is not on crates.io ({url} returned 404)"),
-        code => bail!("could not fetch {url}: HTTP status {code}"),
-    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 /// Steps 2 to 5. Returns the outcome and how long `cargo check` ran.

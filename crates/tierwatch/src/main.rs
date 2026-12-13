@@ -1,9 +1,11 @@
 //! `tierwatch` command-line tool.
 //!
-//! Each subcommand is one step of the pipeline and reads and writes plain
-//! files.
+//! Each subcommand but `lockfile` is one step of the pipeline and reads and
+//! writes plain files. `lockfile` reads the pipeline's published results for
+//! a user's own project.
 
 mod files;
+mod lockfile;
 mod matrix;
 mod merge;
 mod probe;
@@ -42,6 +44,8 @@ enum Step {
     Merge(merge::MergeArgs),
     /// Render the static site from one results file and the target catalog
     Site(site::SiteArgs),
+    /// Show what the weekly results say about the crates in a Cargo.lock
+    Lockfile(lockfile::LockfileArgs),
 }
 
 /// Prints a parse error, or the help or version text that clap also
@@ -81,6 +85,7 @@ fn main() -> ExitCode {
             Step::Matrix(args) => finish(matrix::run(&args)),
             Step::Merge(args) => finish(merge::run(&args)),
             Step::Site(args) => finish(site::run(&args)),
+            Step::Lockfile(args) => finish(lockfile::run(&args)),
         },
     }
 }
