@@ -261,7 +261,7 @@ fn failing_item(
 
 /// How long the crate has failed with this toolchain, from the history,
 /// as escaped HTML. `None` without a history that includes this run.
-fn since_text(history: &[RunSummary], krate: &str, toolchain: &str) -> Option<String> {
+pub(super) fn since_text(history: &[RunSummary], krate: &str, toolchain: &str) -> Option<String> {
     let (since, runs) = failing_streak(history, krate, toolchain)?;
     let since = escape(since);
     let date = format!("<time datetime=\"{since}\">{since}</time>");

@@ -499,7 +499,7 @@ fn render_pages(
     for krate in &results.crates {
         pages.push(Page {
             path: crate_page_path(&krate.name)?,
-            contents: render_crate(results, krate, &lookup)?,
+            contents: render_crate(results, krate, &lookup, history)?,
         });
     }
     Ok(pages)
@@ -1480,6 +1480,34 @@ fn declared_text(krate: &PinnedCrate) -> String {
         .map_or_else(|| "None".to_owned(), escape)
 }
 
+/// For each compiler the crate fails with, how long it has failed, as
+/// escaped HTML; empty without a history or without failures.
+fn failing_history_html(
+    results: &ResultsFile,
+    krate: &PinnedCrate,
+    history: &[RunSummary],
+) -> Result<String, SiteError> {
+    let mut items = String::new();
+    for toolchain in &results.toolchains {
+        if let Some(since) = toolchain_page::since_text(history, &krate.name, toolchain) {
+            push!(
+                items,
+                "<li><a href=\"../{page}\">Rust {name}</a>: {since}</li>\n",
+                page = toolchain_page_path(toolchain)?,
+                name = escape(toolchain),
+            );
+        }
+    }
+    if items.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "<h2 id=\"history\">How long it has failed</h2>\n<ul class=\"changes\">\n{items}</ul>\n\
+         <p class=\"note\">Counted over the weekly runs on the <a href=\"../{HISTORY_PAGE_PATH}\">history</a> \
+         page.</p>\n"
+    ))
+}
+
 /// The newest release of `krate` that declares support for `toolchain`, as
 /// the versions step found it, if it looked.
 fn release_for<'a>(krate: &'a PinnedCrate, toolchain: &str) -> Option<&'a ReleaseForToolchain> {
@@ -1573,6 +1601,7 @@ fn render_crate(
     results: &ResultsFile,
     krate: &PinnedCrate,
     lookup: &Lookup<'_>,
+    history: &[RunSummary],
 ) -> Result<String, SiteError> {
     let name = escape(&krate.name);
     let version = escape(&krate.version);
@@ -1665,6 +1694,7 @@ fn render_crate(
         "<p class=\"note\">Each cell combines both resolve modes; \
          <a href=\"../index.html#legend\">how to read the results</a>.</p>\n"
     );
+    body.push_str(&failing_history_html(results, krate, history)?);
     body.push_str(&older_releases_html(krate));
     Ok(layout(
         &format!("{} | tierwatch", krate.name),
@@ -2367,10 +2397,17 @@ mod tests {
                 .contains("New this run: it built in the run before.")
         );
 
+        // The crate page says the same per compiler.
+        let crate_page = page(&pages, "crates/bytes.html");
+        assert!(crate_page.contains(
+            r#"<li><a href="../toolchains/1.88.html">Rust 1.88</a>: New this run: it built in the run before.</li>"#
+        ), "{crate_page}");
+
         // Without a history the page says nothing about it.
         let pages = render(&latest, None, &catalog()).unwrap();
         let without = page(&pages, "toolchains/1.88.html");
         assert!(!without.contains("Fails in every run") && !without.contains("New this run"));
+        assert!(!page(&pages, "crates/bytes.html").contains("How long it has failed"));
     }
 
     #[test]

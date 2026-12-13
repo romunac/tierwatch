@@ -284,7 +284,8 @@ JavaScript and no template engine: the pages are built in Rust in
   `tierwatch site` prints a warning, as a reminder to move `config/toolchains.toml`
   forward.
 - **The crate list and one page per crate** answer the other question: on which targets
-  and compilers does this crate build. Failing cells link to their error. When the checked
+  and compilers does this crate build. Failing cells link to their error, and a list says
+  how many weekly runs in a row it has failed with each compiler. When the checked
   release declares a `rust-version` newer than some compilers, the crate page names the
   newest release that declares support for each of them, such as `lock_api` 0.4.14 for
   Rust 1.92 and 1.88, and the failure details point to it.
