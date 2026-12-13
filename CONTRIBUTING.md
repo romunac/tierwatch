@@ -66,6 +66,10 @@ warnings as errors.
   processes, no network. Anything here should be easy to unit test.
 - `crates/tierwatch` is the command-line tool. It does the I/O and calls into the core.
 
+The site's pages are built in `crates/tierwatch-core/src/site.rs`, with the compiler
+pages in `site/toolchain_page.rs` next to it; `history.rs` summarises runs for the history
+page, and `lock_report.rs` matches a `Cargo.lock` for `tierwatch lockfile`.
+
 Split a module into its own crate only when it grows past about 500 lines.
 
 ## Explaining a new kind of failure

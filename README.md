@@ -95,7 +95,8 @@ with the same command CI uses.
 | 5 | `tierwatch site` | Renders the static site |
 
 `tierwatch probe` runs a single build check, the same check that `matrix` runs thousands
-of times, for when you want to try one crate yourself.
+of times, for when you want to try one crate yourself. `tierwatch lockfile` reads the published
+results for your own project; see [Checking your own project](#checking-your-own-project).
 
 ### The target catalog
 
