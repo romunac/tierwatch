@@ -292,6 +292,9 @@ JavaScript and no template engine: the pages are built in Rust in
   how many crates build on every target with each compiler, and which crates fail
   somewhere. `data/history.json` has the same numbers. It is built from every results
   file on the `data` branch; a file that cannot be read is left out with a warning.
+- **Link previews and a sitemap:** every page carries Open Graph tags, so a shared link
+  shows the page's title and a description. With `--base-url`, `tierwatch site` also
+  writes `sitemap.xml`; the weekly workflow passes the repository's Pages address.
 - **`data/`** holds the results file and `targets.json` exactly as the run wrote them,
   and `latest.json`, a copy of the newest results file at an address that never changes:
   <https://romunac.github.io/tierwatch/data/latest.json>.

@@ -313,8 +313,12 @@ fn site_keeps_a_history_of_every_readable_run() {
             .unwrap(),
         "--out",
         out.to_str().unwrap(),
+        "--base-url",
+        "https://example.org/tierwatch/",
     ]);
     assert!(output.status.success());
+    let sitemap = fs::read_to_string(out.join("sitemap.xml")).unwrap();
+    assert!(sitemap.contains("<loc>https://example.org/tierwatch/history.html</loc>"));
     // The unreadable file is left out with a warning.
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

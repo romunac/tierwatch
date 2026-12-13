@@ -162,6 +162,7 @@ mod tests {
                 previous: None,
                 targets: PathBuf::from("targets.json"),
                 out: PathBuf::from("site"),
+                base_url: None,
             })
         );
     }

@@ -35,6 +35,71 @@ pub use toolchain_page::toolchain_page_path;
 /// The style sheet every page links to.
 pub const STYLE_SHEET: &str = include_str!("site.css");
 
+/// One sentence that describes the site to search engines and in link
+/// previews.
+const SITE_DESCRIPTION: &str = "Which Rust targets work, and which popular no_std crates still \
+                                build on older Rust compilers. Checked every week.";
+
+/// A site address for the sitemap: `https://`, a host, and a path that
+/// ends in `/`, such as `https://romunac.github.io/tierwatch/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseUrl(String);
+
+impl BaseUrl {
+    /// The address as given.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::str::FromStr for BaseUrl {
+    type Err = String;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let rest = input
+            .strip_prefix("https://")
+            .ok_or_else(|| format!("{input:?} must start with https://"))?;
+        let host = rest.split('/').next().unwrap_or_default();
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '/' | '~');
+        if host.is_empty() || !input.ends_with('/') || !rest.chars().all(plain) {
+            return Err(format!(
+                "{input:?} must be https://, a host and a path that ends in /, with no query, \
+                 port or special characters"
+            ));
+        }
+        Ok(BaseUrl(input.to_owned()))
+    }
+}
+
+/// `sitemap.xml` for the HTML pages among `paths`, as served under `base`.
+#[must_use]
+pub fn sitemap(base: &BaseUrl, paths: &[&str], date: &str) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    // Pages are named by tierwatch in lower case, so an exact match is safe.
+    let is_page = |p: &&&str| {
+        std::path::Path::new(p)
+            .extension()
+            .is_some_and(|e| e == "html")
+    };
+    for path in paths.iter().filter(is_page) {
+        // An index page is served at its directory's address.
+        let path = path.strip_suffix("index.html").unwrap_or(path);
+        push!(
+            out,
+            "<url><loc>{}{}</loc><lastmod>{}</lastmod></url>\n",
+            escape(base.as_str()),
+            escape(path),
+            escape(date)
+        );
+    }
+    out.push_str("</urlset>\n");
+    out
+}
+
 /// File name of the style sheet in the site's root.
 pub const STYLE_SHEET_PATH: &str = "style.css";
 
@@ -539,7 +604,12 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<meta name="description" content="Which Rust targets work, and which popular no_std crates still build on older Rust compilers. Checked every week.">
+<meta name="description" content="{SITE_DESCRIPTION}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tierwatch">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{SITE_DESCRIPTION}">
+<meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="{root}{STYLE_SHEET_PATH}">
 <link rel="icon" href="data:,">
 </head>
@@ -2301,6 +2371,52 @@ mod tests {
         let pages = render(&latest, None, &catalog()).unwrap();
         let without = page(&pages, "toolchains/1.88.html");
         assert!(!without.contains("Fails in every run") && !without.contains("New this run"));
+    }
+
+    #[test]
+    fn base_urls_are_plain_https_directories() {
+        for good in [
+            "https://romunac.github.io/tierwatch/",
+            "https://example.org/",
+        ] {
+            assert!(good.parse::<BaseUrl>().is_ok(), "{good}");
+        }
+        for bad in [
+            "http://example.org/",
+            "https://example.org",
+            "https:///",
+            "https://example.org/?x=1/",
+            "https://example.org:8080/",
+            "https://example.org/<a>/",
+        ] {
+            assert!(bad.parse::<BaseUrl>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sitemap_lists_html_pages_under_the_base() {
+        let base: BaseUrl = "https://romunac.github.io/tierwatch/".parse().unwrap();
+        let map = sitemap(
+            &base,
+            &["index.html", "style.css", "crates/heapless.html"],
+            "2026-12-14",
+        );
+        assert_eq!(
+            map,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n\
+             <url><loc>https://romunac.github.io/tierwatch/</loc><lastmod>2026-12-14</lastmod></url>\n\
+             <url><loc>https://romunac.github.io/tierwatch/crates/heapless.html</loc><lastmod>2026-12-14</lastmod></url>\n\
+             </urlset>\n"
+        );
+    }
+
+    #[test]
+    fn pages_carry_link_preview_tags() {
+        let pages = render(&results(), None, &catalog()).unwrap();
+        let bytes = page(&pages, "crates/bytes.html");
+        assert!(bytes.contains(r#"<meta property="og:title" content="bytes | tierwatch">"#));
+        assert!(bytes.contains(r#"<meta name="twitter:card" content="summary">"#));
     }
 
     #[test]

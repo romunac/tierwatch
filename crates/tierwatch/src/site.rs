@@ -10,8 +10,8 @@ use tierwatch_core::compare::compare;
 use tierwatch_core::history::{HISTORY_FILE, RunSummary, newest_first};
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
 use tierwatch_core::site::{
-    CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked, render_with_history,
-    results_file_name,
+    BaseUrl, CATALOG_FILE, DATA_DIR, LATEST_RESULTS_FILE, newer_stable_than_checked,
+    render_with_history, results_file_name, sitemap,
 };
 use tierwatch_core::timestamp::is_iso_date;
 
@@ -37,6 +37,11 @@ pub struct SiteArgs {
     /// Directory to write the site to; it must not exist yet or be empty
     #[arg(long, value_name = "DIR", default_value = "site")]
     pub out: PathBuf,
+
+    /// The https address the site is served at, ending in /; with it,
+    /// sitemap.xml is written too, for submitting to search engines
+    #[arg(long, value_name = "URL")]
+    pub base_url: Option<BaseUrl>,
 }
 
 /// Renders the site into `args.out` and copies the raw JSON next to it.
@@ -89,6 +94,13 @@ pub fn run(args: &SiteArgs) -> anyhow::Result<String> {
     copy_file(&results_path, &data.join(LATEST_RESULTS_FILE))?;
     copy_file(&args.targets, &data.join(CATALOG_FILE))?;
     write_json(&data.join(HISTORY_FILE), &history, Layout::Pretty)?;
+    if let Some(base) = &args.base_url {
+        let paths: Vec<&str> = pages.iter().map(|p| p.path.as_str()).collect();
+        write_file(
+            &args.out.join("sitemap.xml"),
+            sitemap(base, &paths, &results.date).as_bytes(),
+        )?;
+    }
 
     if let Some(newer) = newer_stable_than_checked(&results) {
         // In GitHub Actions the `::warning::` prefix puts the line on the
