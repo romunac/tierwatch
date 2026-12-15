@@ -87,6 +87,10 @@ jobs:
         run: |
           target/debug/tierwatch targets --from tests/fixtures/rustc --out targets.json
           bash .github/scripts/render-site.sh target/debug/tierwatch results targets.json site
+      - name: Check the pages are well formed
+        # Balanced tags, no repeated ids, and no link to a missing page or
+        # anchor, on the real site.
+        run: TIERWATCH_SITE="$PWD/site" cargo test --locked -p tierwatch --test site_check -- --ignored
       - name: Check this repository's own lockfile
         run: |
           newest=$(ls results/*.json | sort | tail -n 1)
