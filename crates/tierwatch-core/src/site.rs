@@ -786,6 +786,13 @@ fn render_index(
         );
     }
     body.push_str("</p>\n");
+    if let Some(next) = next_monday(&results.date) {
+        push!(
+            body,
+            "<p class=\"note\">The checks run every Monday; the next run is due on \
+             <time datetime=\"{next}\">{next}</time>.</p>\n"
+        );
+    }
 
     if let Some(changes) = changes {
         body.push_str(&changes_html(results, changes)?);
@@ -908,6 +915,15 @@ fn toolchains_html(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<String,
     }
     out.push_str("</ul>\n");
     Ok(out)
+}
+
+/// The first Monday after `date`, as `YYYY-MM-DD`: when the weekly run
+/// after the one dated `date` is due. `None` if `date` is not a date.
+fn next_monday(date: &str) -> Option<String> {
+    let day = days_from_iso_date(date)?;
+    // 1970-01-01 was a Thursday, so day 4 was the first Monday.
+    let weekday_from_monday = (day + 3) % 7;
+    Some(iso_date_from_days(day + 7 - weekday_from_monday))
 }
 
 /// The "Changes since" section of the front page.
@@ -2612,6 +2628,22 @@ mod tests {
         results.results.retain(|r| r.crate_name != "bytes");
         let pages = render(&results, None, &catalog()).unwrap();
         assert!(page(&pages, "targets/thumbv6m-none-eabi.html").contains("No crate fails here"));
+    }
+
+    #[test]
+    fn the_next_run_is_the_following_monday() {
+        // 2026-12-14 was a Monday; a run on a Monday is followed by the next.
+        assert_eq!(next_monday("2026-12-14").as_deref(), Some("2026-12-21"));
+        assert_eq!(next_monday("2026-12-12").as_deref(), Some("2026-12-14"));
+        assert_eq!(next_monday("2026-12-20").as_deref(), Some("2026-12-21"));
+        assert_eq!(next_monday("1970-01-01").as_deref(), Some("1970-01-05"));
+        assert_eq!(next_monday("someday"), None);
+        let pages = render(&results(), None, &catalog()).unwrap();
+        assert!(
+            page(&pages, "index.html").contains(
+                r#"the next run is due on <time datetime="2026-12-14">2026-12-14</time>."#
+            )
+        );
     }
 
     #[test]
