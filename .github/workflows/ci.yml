@@ -67,3 +67,27 @@ jobs:
         with:
           toolchain: ${{ matrix.toolchain }}
       - run: cargo test --workspace --locked
+
+  site:
+    name: site from the real results
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked -p tierwatch
+      # The data branch holds every published results file. Rendering them
+      # with the weekly workflow's own script catches a change that would
+      # break Monday's run.
+      - name: Fetch the results
+        run: |
+          git fetch --depth=1 origin data
+          mkdir results
+          git archive FETCH_HEAD results | tar -x
+      - name: Render the site
+        run: |
+          target/debug/tierwatch targets --from tests/fixtures/rustc --out targets.json
+          bash .github/scripts/render-site.sh target/debug/tierwatch results targets.json site
+      - name: Check this repository's own lockfile
+        run: |
+          newest=$(ls results/*.json | sort | tail -n 1)
+          target/debug/tierwatch lockfile --toolchain 1.88 --results "$newest"

@@ -58,7 +58,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc -p tierwatch-core --no-deps
 ```
 
 The workspace turns on `clippy::pedantic` and warns on missing docs, and CI treats
-warnings as errors.
+warnings as errors. CI also renders the site from the real results on the `data` branch
+with `.github/scripts/render-site.sh`, the same script the weekly workflow uses, so a
+change that would break the weekly run fails on your pull request.
 
 ## Where code goes
 
