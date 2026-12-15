@@ -1122,6 +1122,82 @@ fn legend_html() -> String {
     out
 }
 
+/// The "At a glance" section of a target page: every crate that fails
+/// here, grouped by why, with the compilers it fails with. A crate whose
+/// declared `rust-version` rules a compiler out is grouped as such, whatever
+/// its first error, because that is the fix a reader needs to know.
+fn glance_html(results: &ResultsFile, triple: &str, lookup: &Lookup<'_>) -> String {
+    const DECLARES_NEWER: &str = "Declares a newer Rust than the compiler";
+    // Group label, then crates in config order with their failing compilers.
+    let mut groups: Vec<(&str, Vec<FailingCrate<'_>>)> = Vec::new();
+    for krate in &results.crates {
+        for toolchain in &results.toolchains {
+            if lookup.verdict(&krate.name, triple, toolchain) != Verdict::Fails {
+                continue;
+            }
+            let diagnosis = ResolveMode::ALL.into_iter().find_map(|mode| {
+                lookup
+                    .get(&krate.name, triple, toolchain, mode)
+                    .and_then(Diagnosis::of)
+            });
+            let label = match diagnosis {
+                Some(d) if d.declared_newer.is_some() => DECLARES_NEWER,
+                Some(d) => d.cause.short_label(),
+                None => Cause::Unrecognised.short_label(),
+            };
+            let index = groups
+                .iter()
+                .position(|(l, _)| *l == label)
+                .unwrap_or_else(|| {
+                    groups.push((label, Vec::new()));
+                    groups.len() - 1
+                });
+            let group = &mut groups[index].1;
+            match group.iter_mut().find(|(k, _)| k.name == krate.name) {
+                Some((_, toolchains)) => toolchains.push(toolchain),
+                None => group.push((krate, vec![toolchain])),
+            }
+        }
+    }
+
+    let mut out = String::from("<h2 id=\"glance\">At a glance</h2>\n");
+    if groups.is_empty() {
+        out.push_str(
+            "<p>No crate fails here: every crate with a definite result builds with every \
+             checked compiler.</p>\n",
+        );
+        return out;
+    }
+    out.push_str("<ul class=\"changes\">\n");
+    for (label, crates) in groups {
+        let mut names = Vec::with_capacity(crates.len());
+        for (krate, toolchains) in crates {
+            let compilers = if toolchains.len() == results.toolchains.len() {
+                "every compiler".to_owned()
+            } else {
+                let list: Vec<String> = toolchains.iter().map(|t| escape(t)).collect();
+                format!("Rust {}", list.join(", "))
+            };
+            names.push(format!(
+                "<a href=\"#{id}\">{name}</a> ({compilers})",
+                id = escape(&detail_id(&krate.name, toolchains[0])),
+                name = escape(&krate.name),
+            ));
+        }
+        push!(
+            out,
+            "<li><strong>{}:</strong> {}</li>\n",
+            escape(label),
+            names.join(", ")
+        );
+    }
+    out.push_str("</ul>\n");
+    out
+}
+
+/// A crate that fails on one target, with the compilers it fails with.
+type FailingCrate<'a> = (&'a PinnedCrate, Vec<&'a str>);
+
 /// The anchor of a crate and toolchain's failure details on a target page.
 fn detail_id(krate: &str, toolchain: &str) -> String {
     format!("detail-{krate}-{toolchain}")
@@ -1176,6 +1252,8 @@ fn render_target(
             None => "Not checked yet",
         },
     );
+
+    body.push_str(&glance_html(results, triple, lookup));
 
     let columns = 3 + results.toolchains.len() + 1;
     push!(
@@ -2509,6 +2587,31 @@ mod tests {
                 r#"<th scope="col"><a href="../toolchains/1.88.html">Rust 1.88</a></th>"#
             )
         );
+    }
+
+    #[test]
+    fn target_pages_group_failures_by_cause() {
+        let mut results = results();
+        let pages = render(&results, None, &catalog()).unwrap();
+        let target = page(&pages, "targets/thumbv6m-none-eabi.html");
+        assert!(target.contains(
+            r##"<li><strong>Uses a feature this compiler has not stabilised:</strong> <a href="#detail-bytes-1.88">bytes</a> (Rust 1.88)</li>"##
+        ), "{target}");
+
+        // A declared rust-version that rules the compiler out wins.
+        for result in &mut results.results {
+            result.declared_rust_version = Some("1.90".into());
+        }
+        let pages = render(&results, None, &catalog()).unwrap();
+        assert!(
+            page(&pages, "targets/thumbv6m-none-eabi.html")
+                .contains("<strong>Declares a newer Rust than the compiler:</strong>")
+        );
+
+        // Nothing fails: a sentence says so.
+        results.results.retain(|r| r.crate_name != "bytes");
+        let pages = render(&results, None, &catalog()).unwrap();
+        assert!(page(&pages, "targets/thumbv6m-none-eabi.html").contains("No crate fails here"));
     }
 
     #[test]

@@ -273,7 +273,8 @@ JavaScript and no template engine: the pages are built in Rust in
 - **The front page** opens with what changed since the previous run, then has one row
   per tracked target: its tier, standard library and host tools, and for each toolchain
   how many of the 50 crates build. The QNX targets follow with their metadata only.
-- **One page per build target** has a crate × toolchain grid, grouped as in
+- **One page per build target** opens with the crates that fail there, grouped by likely
+  cause, then has a crate × toolchain grid, grouped as in
   `config/crates.toml`, an "Oldest passing" column, and for every cell that is not a
   plain build the first compiler error and its likely cause.
 - **One page per compiler** is for projects pinned on it: when it came out, how many

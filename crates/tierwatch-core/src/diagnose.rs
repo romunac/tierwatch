@@ -77,6 +77,18 @@ impl Cause {
         }
     }
 
+    /// A few words naming the cause, for a summary list.
+    #[must_use]
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Cause::NoAtomicCas => "No atomic compare-and-swap on this target",
+            Cause::UnstableFeature => "Uses a feature this compiler has not stabilised",
+            Cause::ManifestTooNew => "This Cargo cannot read a manifest in the build",
+            Cause::NoDependencyVersions => "No dependency versions fit",
+            Cause::Unrecognised => "Other compile errors",
+        }
+    }
+
     /// One or two sentences for the reader, or `None` when no pattern
     /// matched and the error has to speak for itself.
     #[must_use]
