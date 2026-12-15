@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::compare::{CellChange, Comparison};
 use crate::matrix::ResultsFile;
-use crate::site::{Lookup, Verdict};
+use crate::site::{Lookup, Verdict, thousands};
 
 /// File name of the history in the site's data directory.
 pub const HISTORY_FILE: &str = "history.json";
@@ -135,13 +135,15 @@ pub fn failing_streak<'a>(
 pub fn markdown_summary(run: &RunSummary, changes: Option<&Comparison>) -> String {
     let mut out = format!(
         "## tierwatch run of {}\n\n{} of {} checks passed",
-        run.date, run.passed, run.expected_checks
+        run.date,
+        thousands(run.passed),
+        thousands(run.expected_checks)
     );
     if run.checks_with_result < run.expected_checks {
         let _ = write!(
             out,
             "; {} have no result",
-            run.expected_checks - run.checks_with_result
+            thousands(run.expected_checks - run.checks_with_result)
         );
     }
     out.push_str(".\n\n| Compiler | Crates that build on every target | Crates that fail somewhere |\n|---|---|---|\n");

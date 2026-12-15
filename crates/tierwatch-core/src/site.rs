@@ -537,7 +537,7 @@ pub fn render_history(runs: &[RunSummary], latest: &ResultsFile) -> Result<Page,
             push!(
                 open,
                 "<br><span class=\"desc\">{} without a result</span>",
-                run.expected_checks - run.checks_with_result
+                thousands(run.expected_checks - run.checks_with_result)
             );
         }
         let per_toolchain: Vec<String> = run
@@ -568,8 +568,8 @@ pub fn render_history(runs: &[RunSummary], latest: &ResultsFile) -> Result<Page,
             body,
             "<tr><th scope=\"row\">{run_cell}</th><td>{passed} of {expected}{open}</td>\
              <td>{per_toolchain}</td><td>{failing}</td></tr>\n",
-            passed = run.passed,
-            expected = run.expected_checks,
+            passed = thousands(run.passed),
+            expected = thousands(run.expected_checks),
             per_toolchain = per_toolchain.join("<br>"),
             failing = if failing.is_empty() {
                 "None".to_owned()
@@ -666,10 +666,34 @@ fn unknown_to(entry: Option<&CatalogEntry>, toolchain: &str) -> bool {
     entry.is_some_and(|e| !e.known_by.iter().any(|t| t == toolchain))
 }
 
-fn toolchain_headers(toolchains: &[String]) -> String {
+/// Column headers for the toolchains, each linking to its compiler page.
+/// `root` is the relative path from the page to the site's root.
+fn toolchain_headers(toolchains: &[String], root: &str) -> String {
     let mut out = String::new();
     for toolchain in toolchains {
-        push!(out, r#"<th scope="col">Rust {}</th>"#, escape(toolchain));
+        match toolchain_page_path(toolchain) {
+            Ok(page) => push!(
+                out,
+                r#"<th scope="col"><a href="{root}{page}">Rust {}</a></th>"#,
+                escape(toolchain)
+            ),
+            // render() refuses such a toolchain before any table is drawn.
+            Err(_) => push!(out, r#"<th scope="col">Rust {}</th>"#, escape(toolchain)),
+        }
+    }
+    out
+}
+
+/// A count with a comma between thousands, such as `4,278`, for reading.
+#[must_use]
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
     }
     out
 }
@@ -749,13 +773,15 @@ fn render_index(
         targets = results.targets.len(),
         toolchains = results.toolchains.len(),
         date = escape(&results.date),
-        expected = results.expected_checks,
+        checks_done = thousands(checks_done),
+        passed = thousands(passed),
+        expected = thousands(results.expected_checks),
     );
     if !results.missing.is_empty() {
         push!(
             body,
             " {} checks have no result this week and show as “{}”.",
-            results.missing.len(),
+            thousands(results.missing.len()),
             Verdict::NotRun.label()
         );
     }
@@ -1002,7 +1028,7 @@ fn targets_table(
          <thead><tr><th scope=\"col\">Target</th><th scope=\"col\">Tier</th>\
          <th scope=\"col\">Standard library</th><th scope=\"col\">Host tools</th>{}</tr></thead>\n<tbody>\n",
         results.crates.len(),
-        toolchain_headers(&results.toolchains)
+        toolchain_headers(&results.toolchains, "")
     );
     for triple in &results.targets {
         let entry = entries.get(triple.as_str()).copied();
@@ -1164,7 +1190,7 @@ fn render_target(
          <thead><tr><th scope=\"col\">Crate</th><th scope=\"col\">Version</th>\
          <th scope=\"col\">Declared Rust</th>{headers}<th scope=\"col\">Oldest passing</th></tr></thead>\n",
         count = results.crates.len(),
-        headers = toolchain_headers(&results.toolchains),
+        headers = toolchain_headers(&results.toolchains, "../"),
     );
 
     let mut details = String::new();
@@ -1399,7 +1425,7 @@ fn render_crate_list(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<Strin
          <thead><tr><th scope=\"col\">Crate</th><th scope=\"col\">Version</th>\
          <th scope=\"col\">Declared Rust</th>{headers}</tr></thead>\n",
         count = results.crates.len(),
-        headers = toolchain_headers(&results.toolchains),
+        headers = toolchain_headers(&results.toolchains, ""),
     );
     let mut group: Option<&str> = None;
     for krate in &results.crates {
@@ -1656,7 +1682,7 @@ fn render_crate(
          <table class=\"grid\">\n\
          <caption id=\"crate-caption\">Build results of {name} {version} by target and toolchain</caption>\n\
          <thead><tr><th scope=\"col\">Target</th>{headers}<th scope=\"col\">Oldest passing</th></tr></thead>\n<tbody>\n",
-        headers = toolchain_headers(&results.toolchains),
+        headers = toolchain_headers(&results.toolchains, "../"),
     );
     for (triple, verdicts) in &verdicts_by_target {
         let page = target_page_path(triple)?;
@@ -2454,6 +2480,35 @@ mod tests {
         let bytes = page(&pages, "crates/bytes.html");
         assert!(bytes.contains(r#"<meta property="og:title" content="bytes | tierwatch">"#));
         assert!(bytes.contains(r#"<meta name="twitter:card" content="summary">"#));
+    }
+
+    #[test]
+    fn counts_get_thousands_separators() {
+        let cases = [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1,000"),
+            (4_278, "4,278"),
+            (123_456, "123,456"),
+            (1_234_567, "1,234,567"),
+        ];
+        for (n, text) in cases {
+            assert_eq!(thousands(n), text);
+        }
+    }
+
+    #[test]
+    fn toolchain_columns_link_to_the_compiler_pages() {
+        let pages = render(&results(), None, &catalog()).unwrap();
+        assert!(
+            page(&pages, "index.html")
+                .contains(r#"<th scope="col"><a href="toolchains/1.88.html">Rust 1.88</a></th>"#)
+        );
+        assert!(
+            page(&pages, "targets/thumbv6m-none-eabi.html").contains(
+                r#"<th scope="col"><a href="../toolchains/1.88.html">Rust 1.88</a></th>"#
+            )
+        );
     }
 
     #[test]
