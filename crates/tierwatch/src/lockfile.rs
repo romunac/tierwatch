@@ -280,6 +280,17 @@ fn dependency_text(dependency: &DependencyReport, toolchain: &str, targets: usiz
                     text.push_str(", the one you have");
                 }
                 text.push_str("; tierwatch has not checked it.");
+                if *version != dependency.locked_version {
+                    // A package ID with the version picks this copy when the
+                    // lockfile has more than one version of the crate.
+                    let _ = write!(
+                        text,
+                        "\n  To switch, if your Cargo.toml allows it: \
+                         cargo update -p {name}@{locked} --precise {version}",
+                        name = dependency.name,
+                        locked = dependency.locked_version,
+                    );
+                }
             }
             None => {
                 let _ = write!(
@@ -324,6 +335,16 @@ mod tests {
             "lock_api 0.4.14: tierwatch checked 0.5.0 (declares Rust 1.95), which fails on all \
              2 targets.\n  The newest release that declares support for Rust 1.88 is 0.4.14, \
              the one you have; tierwatch has not checked it."
+        );
+        let mut newer = dependency();
+        newer.locked_version = "0.5.0".into();
+        assert!(
+            dependency_text(&newer, "1.88", 2).ends_with(
+                "tierwatch has not checked it.\n  To switch, if your Cargo.toml allows it: \
+                 cargo update -p lock_api@0.5.0 --precise 0.4.14"
+            ),
+            "{}",
+            dependency_text(&newer, "1.88", 2)
         );
         let mut partial = dependency();
         partial.locked_version = "0.5.0".into();

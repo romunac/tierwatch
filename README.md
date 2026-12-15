@@ -371,7 +371,8 @@ With `--deny-failures` it exits with status 2 when a crate
 at exactly the locked version fails on one of the targets, so a CI job can stop on it. With
 `--json` it prints the same report as JSON for other tools. Only packages from crates.io count, and they are matched by
 name: tierwatch checks the newest release of each crate, so the line says when your
-version is a different one.
+version is a different one. When the release that declares support for your compiler is not the one you have,
+the report adds the `cargo update --precise` command that switches to it.
 
 ### Keeping the compilers current
 
