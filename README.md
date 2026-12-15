@@ -373,6 +373,20 @@ at exactly the locked version fails on one of the targets, so a CI job can stop 
 name: tierwatch checks the newest release of each crate, so the line says when your
 version is a different one.
 
+### Keeping the compilers current
+
+Rust ships a stable release every six weeks, so the list in `config/toolchains.toml`
+goes stale. `tierwatch toolchains` says what the list should be today, the newest stable
+release and every fourth one before it, and `--check` exits with status 3 when the list
+differs:
+
+```sh
+tierwatch toolchains --date 2026-12-24 --check
+```
+
+After changing the list, refresh the saved rustc output as `tests/fixtures/README.md`
+describes.
+
 ## Repository layout
 
 ```text

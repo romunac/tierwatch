@@ -1,8 +1,9 @@
 //! `tierwatch` command-line tool.
 //!
-//! Each subcommand but `lockfile` is one step of the pipeline and reads and
-//! writes plain files. `lockfile` reads the pipeline's published results for
-//! a user's own project.
+//! Each subcommand but `lockfile` and `toolchains` is one step of the
+//! pipeline and reads and writes plain files. `lockfile` reads the
+//! pipeline's published results for a user's own project; `toolchains`
+//! checks the configured compiler list against the release schedule.
 
 mod files;
 mod lockfile;
@@ -11,6 +12,7 @@ mod merge;
 mod probe;
 mod site;
 mod targets;
+mod toolchains;
 mod versions;
 
 use std::process::ExitCode;
@@ -46,6 +48,8 @@ enum Step {
     Site(site::SiteArgs),
     /// Show what the weekly results say about the crates in a Cargo.lock
     Lockfile(lockfile::LockfileArgs),
+    /// Check that toolchains.toml lists the stable toolchains due today
+    Toolchains(toolchains::ToolchainsArgs),
 }
 
 /// Prints a parse error, or the help or version text that clap also
@@ -91,6 +95,22 @@ fn finish_lockfile(args: &lockfile::LockfileArgs) -> ExitCode {
     }
 }
 
+/// Like [`finish`], but `--check` turns a stale list into its own exit
+/// status.
+fn finish_toolchains(args: &toolchains::ToolchainsArgs) -> ExitCode {
+    match toolchains::run(args) {
+        Ok(report) => {
+            println!("{}", report.text);
+            if args.check && report.stale {
+                ExitCode::from(toolchains::EXIT_STALE)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(error) => finish(Err(error)),
+    }
+}
+
 fn main() -> ExitCode {
     match Cli::try_parse() {
         Err(error) => report_parse_error(&error),
@@ -102,6 +122,7 @@ fn main() -> ExitCode {
             Step::Merge(args) => finish(merge::run(&args)),
             Step::Site(args) => finish(site::run(&args)),
             Step::Lockfile(args) => finish_lockfile(&args),
+            Step::Toolchains(args) => finish_toolchains(&args),
         },
     }
 }

@@ -90,6 +90,25 @@ impl RustVersion {
     }
 }
 
+/// How many releases apart the checked stable toolchains are: every 4th
+/// release is about every 6 months.
+pub const RELEASE_STEP: u32 = 4;
+
+/// The stable toolchains tierwatch's policy picks: `newest` and every
+/// [`RELEASE_STEP`]th release before it, `count` in all, newest first,
+/// leaving out any older than [`RustVersion::OLDEST_SUPPORTED`].
+#[must_use]
+pub fn policy_toolchains(newest: RustVersion, count: usize) -> Vec<RustVersion> {
+    let (major, minor) = newest.release();
+    (0..count)
+        .map_while(|i| {
+            let back = RELEASE_STEP.checked_mul(u32::try_from(i).ok()?)?;
+            Some(RustVersion::new(major, minor.checked_sub(back)?, None))
+        })
+        .filter(|v| v.release() >= RustVersion::OLDEST_SUPPORTED.release())
+        .collect()
+}
+
 impl fmt::Display for RustVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.major, self.minor)?;
@@ -313,6 +332,24 @@ mod tests {
         assert_eq!(on("2026-12-24").as_deref(), Some("1.101"));
         assert_eq!(on("2015-06-25").as_deref(), Some("1.1"));
         assert_eq!(on("2015-06-24"), None);
+    }
+
+    #[test]
+    fn the_policy_steps_back_four_releases_at_a_time() {
+        let names = |v: Vec<RustVersion>| v.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            names(policy_toolchains("1.101".parse().unwrap(), 4)),
+            ["1.101", "1.97", "1.93", "1.89"]
+        );
+        // Never older than the oldest supported toolchain.
+        assert_eq!(
+            names(policy_toolchains("1.84".parse().unwrap(), 4)),
+            ["1.84", "1.80"]
+        );
+        assert_eq!(
+            names(policy_toolchains("1.100".parse().unwrap(), 0)),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
