@@ -8,9 +8,10 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use tierwatch_core::lock_report::{DependencyReport, LockedPackage, report};
 use tierwatch_core::matrix::{RESULTS_FORMAT, ResultsFile};
+use tierwatch_core::timestamp::days_from_iso_date;
 
 use crate::files::{read_file, read_json, read_toml};
-use crate::probe::{WorkDir, curl_get};
+use crate::probe::{WorkDir, curl_get, unix_now};
 
 /// Where the published site keeps the newest results file.
 pub const LATEST_RESULTS_URL: &str = "https://romunac.github.io/tierwatch/data/latest.json";
@@ -129,6 +130,14 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
             RESULTS_FORMAT
         );
     }
+    let today = unix_now()? / SECONDS_PER_DAY;
+    if let Some(days) = stale_days(&results.date, today) {
+        eprintln!(
+            "tierwatch: warning: these results are from {}, {days} days ago; \
+             the weekly run may have stopped",
+            results.date
+        );
+    }
     let reports = report(&results, &packages, &args.toolchain, &args.targets)?;
     let targets = if args.targets.is_empty() {
         results.targets.len()
@@ -161,6 +170,20 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
         text,
         locked_version_fails,
     })
+}
+
+/// Seconds in one day.
+const SECONDS_PER_DAY: u64 = 86_400;
+
+/// Results older than this many days get a warning: a weekly run has
+/// missed at least one week.
+const STALE_AFTER_DAYS: u64 = 14;
+
+/// How many days old results from `date` are on `today` (days since
+/// 1970-01-01), when that is more than [`STALE_AFTER_DAYS`].
+fn stale_days(date: &str, today: u64) -> Option<u64> {
+    let age = today.checked_sub(days_from_iso_date(date)?)?;
+    (age > STALE_AFTER_DAYS).then_some(age)
 }
 
 fn load_results(source: &str) -> anyhow::Result<ResultsFile> {
@@ -329,6 +352,16 @@ mod tests {
             "lock_api 0.4.14: tierwatch checked 0.5.0 (declares Rust 1.95), which fails on \
              thumbv6m-none-eabi."
         );
+    }
+
+    #[test]
+    fn results_older_than_two_weeks_are_stale() {
+        let day = |d: &str| days_from_iso_date(d).unwrap();
+        assert_eq!(stale_days("2026-12-14", day("2026-12-28")), None);
+        assert_eq!(stale_days("2026-12-14", day("2026-12-29")), Some(15));
+        // A date in the future or one that is not a date never warns.
+        assert_eq!(stale_days("2026-12-14", day("2026-12-01")), None);
+        assert_eq!(stale_days("soon", day("2026-12-29")), None);
     }
 
     #[test]
