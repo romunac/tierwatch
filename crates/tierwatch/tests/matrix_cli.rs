@@ -211,6 +211,62 @@ fn merge_refuses_results_for_another_version() {
     assert!(!out_dir.exists(), "nothing is written when the merge fails");
 }
 
+/// Runs `tierwatch merge` on one job file and returns its stderr, checking
+/// that the merge fails and writes nothing.
+fn merge_refusal(
+    test_name: &str,
+    file_name: &str,
+    toolchain: &str,
+    results: Vec<ProbeResult>,
+) -> String {
+    let dir = scratch_dir(test_name);
+    let config = heapless_config(&dir);
+    let versions = pin_heapless(&dir, &config);
+    let jobs = dir.join("jobs");
+    write_job(&jobs, file_name, toolchain, results);
+    let out_dir = dir.join("results");
+
+    let output = tierwatch(&[
+        "merge",
+        "--config",
+        path(&config),
+        "--versions",
+        path(&versions),
+        "--jobs",
+        path(&jobs),
+        "--out-dir",
+        path(&out_dir),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(!out_dir.exists(), "nothing is written when the merge fails");
+    stderr(&output)
+}
+
+#[test]
+fn merge_refuses_a_job_file_named_for_no_toolchain_of_the_run() {
+    let result = heapless_result("1.88", "thumbv7em-none-eabihf", ResolveMode::Latest);
+    let err = merge_refusal("merge-stray-file", "job-extra.json", "1.88", vec![result]);
+    assert!(err.contains("is not a job file of this run"), "{err}");
+}
+
+#[test]
+fn merge_refuses_a_job_that_reports_on_another_toolchain() {
+    // The 1.88 job, which runs third-party build scripts, must not be able
+    // to fill in results for the 1.96 job.
+    let forged = heapless_result("1.96", "thumbv7em-none-eabihf", ResolveMode::Latest);
+    let err = merge_refusal(
+        "merge-other-toolchain",
+        "job-1.88.json",
+        "1.88",
+        vec![forged],
+    );
+    assert!(err.contains("holds a result for Rust 1.96"), "{err}");
+
+    let result = heapless_result("1.96", "thumbv7em-none-eabihf", ResolveMode::Latest);
+    let err = merge_refusal("merge-mislabelled", "job-1.88.json", "1.96", vec![result]);
+    assert!(err.contains("says it is for Rust 1.96, not 1.88"), "{err}");
+}
+
 #[test]
 fn matrix_refuses_a_toolchain_the_config_does_not_list() {
     let dir = scratch_dir("matrix-toolchain");

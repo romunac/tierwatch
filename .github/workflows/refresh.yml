@@ -7,8 +7,18 @@
 #   matrix    one job per toolchain, all build targets (see README for why)
 #   merge     combines the job files into results/<date>.json, builds the
 #             target catalog and renders the site
+#   data      commits the results file to the data branch; the only job that
+#             can write to the repository
 #   deploy    publishes the site; needs Pages set to "GitHub Actions" in the
 #             repository settings
+#
+# The matrix jobs compile third-party crates, whose build scripts and proc
+# macros run on the runner. So no job keeps a token in .git/config while it
+# runs other code, `merge` accepts only well-formed job files, and the
+# write token lives in `data`, which runs git and nothing else.
+#
+# Actions are pinned to full commit SHAs: a tag or branch can be moved to
+# other code. Dependabot (.github/dependabot.yml) proposes updates.
 name: Weekly matrix
 
 on:
@@ -31,13 +41,20 @@ env:
 jobs:
   versions:
     name: Pin crate versions
+    # Only main publishes. A manual run from another branch would push its
+    # results and site; every later job needs this one, so all of them stop.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       toolchains: ${{ steps.toolchains.outputs.list }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-16
+        with:
+          toolchain: stable
       - name: Build tierwatch
         run: cargo build --release --locked -p tierwatch
       - name: Pin the newest release of every crate
@@ -51,7 +68,7 @@ jobs:
           with open("config/toolchains.toml", "rb") as f:
               print("list=" + json.dumps(tomllib.load(f)["stable"]))
           ' >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tierwatch
           path: |
@@ -71,24 +88,29 @@ jobs:
       fail-fast: false
       matrix:
         toolchain: ${{ fromJSON(needs.versions.outputs.toolchains) }}
+    env:
+      # Passed through the environment, never pasted into a script.
+      TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tierwatch
       - name: Install toolchains
         # stable writes the lockfiles; the toolchain under test checks.
         run: |
-          rustup toolchain install stable ${{ matrix.toolchain }} --profile minimal --no-self-update
+          rustup toolchain install stable "$TOOLCHAIN" --profile minimal --no-self-update
           chmod +x target/release/tierwatch
       - name: Check every crate on every build target
         timeout-minutes: 130
         run: |
           target/release/tierwatch matrix \
-            --toolchain ${{ matrix.toolchain }} \
+            --toolchain "$TOOLCHAIN" \
             --versions versions.json \
-            --out jobs/job-${{ matrix.toolchain }}.json
-      - uses: actions/upload-artifact@v7
+            --out "jobs/job-$TOOLCHAIN.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # A job stopped part way through still hands over what it checked.
         if: always()
         with:
@@ -98,34 +120,84 @@ jobs:
           if-no-files-found: warn
 
   merge:
-    name: Merge and publish
+    name: Merge and render
     needs: [versions, matrix]
     # Merge whatever the matrix jobs left, even if one failed; the results
     # file lists the missing checks.
     if: ${{ !cancelled() && needs.versions.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tierwatch
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: job-*
           path: jobs
           merge-multiple: true
       - name: Merge the job files
+        # Refuses any file that is not job-<toolchain>.json for a toolchain
+        # of this run, or that holds results for another toolchain.
         run: |
           chmod +x target/release/tierwatch
           target/release/tierwatch merge --versions versions.json --jobs jobs --out-dir results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: results
           path: results/
           retention-days: 90
+          if-no-files-found: error
+      - name: Gather every results file
+        # The data branch holds every earlier results file; this week's goes
+        # next to them so the site can list what changed and keep a history.
+        # A read-only fetch: the data job commits this week's file.
+        run: |
+          mkdir -p history
+          if git ls-remote --exit-code --heads origin data > /dev/null; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD results | tar -x -C history
+          fi
+          mkdir -p history/results
+          cp results/*.json history/results/
+      - name: Build the target catalog
+        # Tier, std and host-tools metadata from the pinned nightly, and
+        # which targets each stable toolchain knows. config/toolchains.toml
+        # stays the only place the toolchains are written.
+        run: |
+          read -ra toolchains < <(python3 -c '
+          import tomllib
+          with open("config/toolchains.toml", "rb") as f:
+              config = tomllib.load(f)
+          print(" ".join([config["nightly"], *config["stable"]]))
+          ')
+          rustup toolchain install "${toolchains[@]}" --profile minimal --no-self-update
+          target/release/tierwatch targets --out targets.json
+      - name: Render the site
+        # CI runs the same script on every push.
+        run: bash .github/scripts/render-site.sh target/release/tierwatch history/results targets.json site
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/
+
+  data:
+    name: Commit results to the data branch
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # This job runs git and nothing else, so it is the one place the
+      # checkout keeps its token for the push. It uploads no artifacts.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 # zizmor: ignore[artipacked]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: results
+          path: results
       - name: Commit the results file to the data branch
         # The data branch holds results only. It has no history in common
         # with main, so results never clutter the code history.
@@ -152,27 +224,6 @@ jobs:
           file=$(ls results/*.json)
           git -C data-branch commit --quiet -m "data: weekly results $(basename "$file" .json)"
           git -C data-branch push origin HEAD:refs/heads/data
-      - name: Build the target catalog
-        # Tier, std and host-tools metadata from the pinned nightly, and
-        # which targets each stable toolchain knows. config/toolchains.toml
-        # stays the only place the toolchains are written.
-        run: |
-          toolchains=$(python3 -c '
-          import tomllib
-          with open("config/toolchains.toml", "rb") as f:
-              config = tomllib.load(f)
-          print(" ".join([config["nightly"], *config["stable"]]))
-          ')
-          rustup toolchain install $toolchains --profile minimal --no-self-update
-          target/release/tierwatch targets --out targets.json
-      - name: Render the site
-        # The data branch holds every earlier results file next to this
-        # week's, so the site can list what changed and keep a history. CI
-        # runs the same script on every push.
-        run: bash .github/scripts/render-site.sh target/release/tierwatch data-branch/results targets.json site
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: site/
 
   deploy:
     name: Publish to GitHub Pages
@@ -187,4 +238,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

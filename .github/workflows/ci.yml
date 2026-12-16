@@ -15,6 +15,9 @@ concurrency:
 permissions:
   contents: read
 
+# Actions are pinned to full commit SHAs: a tag or branch can be moved to
+# other code. Dependabot (.github/dependabot.yml) proposes updates.
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -24,9 +27,12 @@ jobs:
     name: rustfmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-16
+        with:
+          toolchain: stable
           components: rustfmt
       - run: cargo fmt --all --check
 
@@ -34,9 +40,12 @@ jobs:
     name: clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-16
+        with:
+          toolchain: stable
           components: clippy
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -47,8 +56,12 @@ jobs:
       # Broken intra-doc links and bad HTML in doc comments fail the build.
       RUSTDOCFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-16
+        with:
+          toolchain: stable
       # Only the library: the CLI's doc comments are its --help text, where
       # placeholders such as <DATE> are meant literally.
       - run: cargo doc -p tierwatch-core --no-deps --locked
@@ -62,8 +75,10 @@ jobs:
         # "1.85" is our own rust-version in Cargo.toml; keep the two in sync.
         toolchain: [stable, "1.85"]
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-16
         with:
           toolchain: ${{ matrix.toolchain }}
       - run: cargo test --workspace --locked
@@ -72,8 +87,12 @@ jobs:
     name: site from the real results
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-16
+        with:
+          toolchain: stable
       - run: cargo build --locked -p tierwatch
       # The data branch holds every published results file. Rendering them
       # with the weekly workflow's own script catches a change that would
