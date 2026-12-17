@@ -79,7 +79,9 @@ change that would break the weekly run fails on your pull request.
 
 The site's pages are built in `crates/tierwatch-core/src/site.rs`, with the compiler
 pages in `site/toolchain_page.rs` next to it; `history.rs` summarises runs for the history
-page, and `lock_report.rs` matches a `Cargo.lock` for `tierwatch lockfile`.
+page, and `lock_report.rs` matches a `Cargo.lock` for `tierwatch lockfile`. That
+command lives in `crates/tierwatch/src/lockfile.rs`, and `project_toolchain.rs` next to
+it reads a project's `rust-toolchain.toml` and `Cargo.toml`.
 
 Split a module into its own crate only when it grows past about 500 lines.
 

@@ -30,8 +30,9 @@ pub struct LockfileArgs {
     #[arg(long, value_name = "VERSION")]
     pub toolchain: Option<String>,
 
-    /// A target the project builds for; repeat for more [default: every
-    /// target the results checked]
+    /// A target the project builds for; repeat for more [default: the
+    /// targets in rust-toolchain.toml next to the lockfile that the results
+    /// checked, or else every target the results checked]
     #[arg(long = "target", value_name = "TRIPLE")]
     pub targets: Vec<String>,
 
