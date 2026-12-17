@@ -1,5 +1,8 @@
 # tierwatch
 
+[![CI](https://github.com/romunac/tierwatch/actions/workflows/ci.yml/badge.svg)](https://github.com/romunac/tierwatch/actions/workflows/ci.yml)
+[![Weekly matrix](https://github.com/romunac/tierwatch/actions/workflows/refresh.yml/badge.svg)](https://github.com/romunac/tierwatch/actions/workflows/refresh.yml)
+
 tierwatch tracks two things for anyone who pins a Rust compiler for months:
 
 1. **Does my target work?** Which targets exist, their support tier, and whether the
@@ -15,11 +18,38 @@ alone, or whether you really have to downgrade.
 
 **Results: <https://romunac.github.io/tierwatch/>**, refreshed every Monday.
 
-> **Status: early development (milestones M0 to M4 done, first results below).** `tierwatch targets` builds
-> the target catalog, `tierwatch probe` runs one build check, a weekly workflow checks all
-> 50 crates on every target and toolchain and saves one dated results file, and
-> `tierwatch site` renders the results as a static site that the same workflow publishes
-> to GitHub Pages. See [Roadmap](#roadmap).
+> **Status: early, and in use.** The weekly run, the site, the raw JSON and the
+> `tierwatch lockfile` check all work today. The JSON format and the command-line options
+> may still change before version 1.0. See [Roadmap](#roadmap).
+
+## Quick start: check your own project
+
+Install the command-line tool (Rust 1.85 or newer), then run it in your project's
+directory with the compiler you pin and the targets you build for:
+
+```sh
+cargo install --git https://github.com/romunac/tierwatch --locked tierwatch
+tierwatch lockfile --toolchain 1.88 --target thumbv7em-none-eabihf
+```
+
+It reads the newest weekly results from the site and says, for each crate in your
+`Cargo.lock` that tierwatch checks, whether it builds on your compiler and targets and
+which release to try if it does not. `--toolchain` must be one of the compilers the
+weekly run checks; the [front page](https://romunac.github.io/tierwatch/#toolchains)
+lists them.
+
+To stop a CI job when a locked crate is known to fail, add `--deny-failures`. In GitHub
+Actions:
+
+```yaml
+- name: Check pinned crates against tierwatch
+  run: |
+    cargo install --git https://github.com/romunac/tierwatch --locked tierwatch
+    tierwatch lockfile --toolchain 1.88 --target thumbv7em-none-eabihf --deny-failures
+```
+
+The step fails with exit status 2 when a crate at exactly the locked version fails on
+one of the targets. More in [Checking your own project](#checking-your-own-project).
 
 ## First results
 
@@ -66,10 +96,11 @@ and links to these sources rather than replacing them.
 
 ## Scope of version 1
 
-- **12 targets:** bare-metal Arm Cortex-M (`thumbv6m`, `thumbv7m`, `thumbv7em`,
-  `thumbv8m.main`), RISC-V (`riscv32imc`, `riscv32imac`), `armv7r-none-eabihf`,
-  `aarch64-unknown-none`, and Linux on x86_64, aarch64 and armv7. QNX 8.0 targets are
-  tracked as metadata only.
+- **11 targets with build checks:** bare-metal Arm Cortex-M (`thumbv6m`, `thumbv7m`,
+  `thumbv7em`, `thumbv8m.main`), RISC-V (`riscv32imc`, `riscv32imac`),
+  `armv7r-none-eabihf`, `aarch64-unknown-none`, and Linux on x86_64, aarch64 and armv7.
+  The two QNX 8.0 targets are tracked as metadata only. The list is in
+  [`config/targets.toml`](config/targets.toml).
 - **4 toolchains:** current stable and the stable releases from about 6, 12 and 18 months
   earlier, never older than 1.78.
 - **50 hand-picked crates** that support `no_std`, such as heapless, serde, libm,
@@ -352,7 +383,7 @@ results say about the crates in it that tierwatch checks, for the compiler you a
 on and, if you name them, your targets:
 
 ```sh
-cargo install --git https://github.com/romunac/tierwatch tierwatch
+cargo install --git https://github.com/romunac/tierwatch --locked tierwatch
 tierwatch lockfile --toolchain 1.88 --target thumbv7em-none-eabihf
 ```
 
@@ -485,7 +516,7 @@ rendering again.
 | M2 One build check (done) | `tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.78 --mode msrv-aware` prints one result |
 | M3 The matrix (done) | A weekly workflow checks every toolchain and target pair for the 50 crates and saves one dated results file |
 | M4 The site (done) | GitHub Pages shows a target table and a crate × toolchain grid per target |
-| **M5 Launch** (next) | A short write-up of the first results, and good first issues for new contributors |
+| M5 Launch (in progress) | Public repository and live site (done), good first issues for new contributors (done), and a short write-up of the first results |
 
 ## Contributing
 
