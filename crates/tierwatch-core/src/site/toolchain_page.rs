@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::{
-    Lookup, SiteError, Verdict, age_at_run, build_summary_cell, crate_page_path, declared_text,
-    detail_id, escape, layout, older_release_text, release_date, release_for, target_page_path,
+    Lookup, SiteError, Verdict, age_at_run, build_summary_cell, crate_page_path, detail_id, escape,
+    layout, older_release_text, release_date, release_for, target_page_path,
 };
 use crate::ResolveMode;
 use crate::catalog::CatalogEntry;
@@ -171,17 +171,11 @@ pub(super) fn render_toolchain(
         body.push_str("</ul>\n");
     }
 
-    let open: usize = crates.iter().map(|c| c.open).sum();
-    if open > 0 {
-        push!(
-            body,
-            "<p class=\"note\">{open} crate and target pairs have no definite result with Rust \
-             {name} this week; they are left out above.</p>\n"
-        );
-    }
+    body.push_str(&open_note(crates.iter().map(|c| c.open).sum(), &name));
 
     Ok(layout(
         &format!("Rust {toolchain} | tierwatch"),
+        &toolchain_description(toolchain),
         "../",
         results,
         &body,
@@ -211,13 +205,16 @@ fn failing_item(
     history: &[RunSummary],
 ) -> Result<String, SiteError> {
     let pinned = krate.krate;
+    let declared = pinned.declared_rust_version.as_deref().map_or_else(
+        || "declares no Rust version".to_owned(),
+        |v| format!("declares Rust {}", escape(v)),
+    );
     let mut item = format!(
         "<li><p><strong><a href=\"../{page}\">{name}</a> {version}</strong> \
-         (declares Rust {declared}) fails on {targets}.</p>\n",
+         ({declared}) fails on {targets}.</p>\n",
         page = crate_page_path(&pinned.name)?,
         name = escape(&pinned.name),
         version = escape(&pinned.version),
-        declared = declared_text(pinned),
         targets = targets_text(results, &pinned.name, &krate.failing, toolchain)?,
     );
     // The first failing target's diagnosis speaks for the crate; the target
@@ -295,4 +292,24 @@ fn targets_text(
         ));
     }
     Ok(links.join(", "))
+}
+
+/// The compiler page's summary for search engines and link previews.
+fn toolchain_description(toolchain: &str) -> String {
+    format!(
+        "Pinned on Rust {toolchain}? Which popular no_std crates fail with it, on which \
+         targets, why, and which release to try instead."
+    )
+}
+
+/// A note on the crate and target pairs with no definite result, as HTML;
+/// empty when there are none. `name` is the escaped toolchain.
+fn open_note(open: usize, name: &str) -> String {
+    if open == 0 {
+        return String::new();
+    }
+    format!(
+        "<p class=\"note\">{open} crate and target pairs have no definite result with Rust \
+         {name} this week; they are left out above.</p>\n"
+    )
 }

@@ -40,6 +40,9 @@ pub const STYLE_SHEET: &str = include_str!("site.css");
 const SITE_DESCRIPTION: &str = "Which Rust targets work, and which popular no_std crates still \
                                 build on older Rust compilers. Checked every week.";
 
+/// Where tierwatch's source code and issue tracker live.
+const REPOSITORY_URL: &str = "https://github.com/romunac/tierwatch";
+
 /// A site address for the sitemap: `https://`, a host, and a path that
 /// ends in `/`, such as `https://romunac.github.io/tierwatch/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -587,14 +590,24 @@ pub fn render_history(runs: &[RunSummary], latest: &ResultsFile) -> Result<Page,
     );
     Ok(Page {
         path: HISTORY_PAGE_PATH.to_owned(),
-        contents: layout("History | tierwatch", "", latest, &body),
+        contents: layout(
+            "History | tierwatch",
+            "Every weekly tierwatch run: how many Rust build checks passed and which no_std \
+             crates failed somewhere.",
+            "",
+            latest,
+            &body,
+        ),
     })
 }
 
 /// Wraps a page body in the shared HTML skeleton. `root` is the relative
 /// path from the page to the site's root, such as `""` or `"../"`.
-fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String {
+/// `description` is the page's one-sentence summary for search engines and
+/// link previews, as plain text.
+fn layout(title: &str, description: &str, root: &str, results: &ResultsFile, body: &str) -> String {
     let title = escape(title);
+    let description = escape(description);
     let date = escape(&results.date);
     let results_href = format!("{root}{DATA_DIR}/{}", escape(&results_file_name(results)));
     format!(
@@ -604,11 +617,11 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<meta name="description" content="{SITE_DESCRIPTION}">
+<meta name="description" content="{description}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tierwatch">
 <meta property="og:title" content="{title}">
-<meta property="og:description" content="{SITE_DESCRIPTION}">
+<meta property="og:description" content="{description}">
 <meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="{root}{STYLE_SHEET_PATH}">
 <link rel="icon" href="data:,">
@@ -625,7 +638,7 @@ fn layout(title: &str, root: &str, results: &ResultsFile, body: &str) -> String 
 </main>
 <footer class="site">
 <p>Results of the weekly run of <time datetime="{date}">{date}</time>. Raw data: <a href="{results_href}">results</a> and <a href="{root}{DATA_DIR}/{CATALOG_FILE}">target catalog</a> (JSON); <a href="{root}{DATA_DIR}/{LATEST_RESULTS_FILE}">{DATA_DIR}/{LATEST_RESULTS_FILE}</a> always holds the newest run.</p>
-<p>tierwatch is open source under MIT OR Apache-2.0. The results data is public domain under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. tierwatch runs <code>cargo check</code> only: it does not link, test or run anything.</p>
+<p>tierwatch is open source under MIT OR Apache-2.0: <a href="{REPOSITORY_URL}">source code</a>, and a form to <a href="{REPOSITORY_URL}/issues/new?template=wrong-result.yml">report a wrong result</a>. The results data is public domain under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. tierwatch runs <code>cargo check</code> only: it does not link, test or run anything.</p>
 </footer>
 </body>
 </html>
@@ -821,6 +834,7 @@ fn render_index(
     );
     Ok(layout(
         "tierwatch: Rust target support and old-compiler builds",
+        SITE_DESCRIPTION,
         "",
         results,
         &body,
@@ -1321,6 +1335,7 @@ fn render_target(
     }
     Ok(layout(
         &format!("{triple} | tierwatch"),
+        &target_description(results, triple, entry),
         "../",
         results,
         &body,
@@ -1556,7 +1571,17 @@ fn render_crate_list(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<Strin
         body.push_str("</tbody>\n");
     }
     body.push_str("</table>\n</div>\n");
-    Ok(layout("Crates | tierwatch", "", results, &body))
+    Ok(layout(
+        "Crates | tierwatch",
+        &format!(
+            "The {} no_std crates tierwatch checks every week, and how many targets and \
+             compilers each one builds on.",
+            results.crates.len()
+        ),
+        "",
+        results,
+        &body,
+    ))
 }
 
 /// A cell that counts how many of `verdicts` build, coloured by whether all
@@ -1597,7 +1622,52 @@ fn declared_text(krate: &PinnedCrate) -> String {
     krate
         .declared_rust_version
         .as_deref()
-        .map_or_else(|| "None".to_owned(), escape)
+        .map_or_else(|| "Not declared".to_owned(), escape)
+}
+
+/// "1 target", "11 targets".
+fn count_noun(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("{count} {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
+/// "Rust 1.100, 1.96, 1.92 and 1.88", as plain text.
+pub(crate) fn toolchain_list(toolchains: &[String]) -> String {
+    match toolchains {
+        [] => "no compiler".to_owned(),
+        [only] => format!("Rust {only}"),
+        [first @ .., last] => format!("Rust {} and {last}", first.join(", ")),
+    }
+}
+
+/// The crate page's summary for search engines and link previews.
+fn crate_description(results: &ResultsFile, krate: &PinnedCrate) -> String {
+    format!(
+        "Does {} {} build on {} with older Rust compilers? Weekly cargo check results for {}.",
+        krate.name,
+        krate.version,
+        count_noun(results.targets.len(), "target"),
+        toolchain_list(&results.toolchains),
+    )
+}
+
+/// The target page's summary for search engines and link previews.
+fn target_description(results: &ResultsFile, triple: &str, entry: Option<&CatalogEntry>) -> String {
+    let mut text = format!(
+        "Which of {} popular no_std crates build on {triple} with {}, why the rest fail, \
+         and which release to try instead.",
+        results.crates.len(),
+        toolchain_list(&results.toolchains),
+    );
+    if let Some(description) = entry.and_then(|e| e.info.description.as_deref()) {
+        text.push_str(" Target: ");
+        text.push_str(description);
+        text.push('.');
+    }
+    text
 }
 
 /// For each compiler the crate fails with, how long it has failed, as
@@ -1818,6 +1888,7 @@ fn render_crate(
     body.push_str(&older_releases_html(krate));
     Ok(layout(
         &format!("{} | tierwatch", krate.name),
+        &crate_description(results, krate),
         "../",
         results,
         &body,
@@ -2056,6 +2127,56 @@ mod tests {
             missing,
             results,
         }
+    }
+
+    #[test]
+    fn each_page_describes_itself_and_links_the_source() {
+        let mut results = results();
+        results.crates[0].declared_rust_version = None;
+        let pages = render(&results, None, &catalog()).unwrap();
+
+        let target = page(&pages, "targets/thumbv6m-none-eabi.html");
+        assert!(target.contains(
+            "<meta name=\"description\" content=\"Which of 2 popular no_std crates build on \
+             thumbv6m-none-eabi with Rust 1.100 and 1.88, why the rest fail, and which release \
+             to try instead. Target: Bare ARMv6-M &lt;test&gt;.\">"
+        ));
+        let bytes = page(&pages, "crates/bytes.html");
+        assert!(bytes.contains(
+            "<meta property=\"og:description\" content=\"Does bytes 1.0.0 build on 1 target \
+             with older Rust compilers? Weekly cargo check results for Rust 1.100 and 1.88.\">"
+        ));
+        assert!(bytes.contains("<dt>Declared Rust</dt><dd>Not declared</dd>"));
+        let toolchain = page(&pages, "toolchains/1.88.html");
+        assert!(toolchain.contains("content=\"Pinned on Rust 1.88? "));
+        assert!(toolchain.contains("1.0.0</strong> (declares no Rust version) fails on"));
+        assert!(page(&pages, "index.html").contains(&format!(
+            "<meta name=\"description\" content=\"{SITE_DESCRIPTION}\">"
+        )));
+
+        for page in pages.iter().filter(|p| p.path != STYLE_SHEET_PATH) {
+            assert!(
+                page.contents.contains(&format!(
+                    "<a href=\"{REPOSITORY_URL}/issues/new?template=wrong-result.yml\">"
+                )),
+                "{} has no link to report a wrong result",
+                page.path
+            );
+        }
+    }
+
+    #[test]
+    fn toolchain_lists_read_as_a_sentence() {
+        let list = |items: &[&str]| {
+            toolchain_list(&items.iter().map(|&s| s.to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(list(&[]), "no compiler");
+        assert_eq!(list(&["1.88"]), "Rust 1.88");
+        assert_eq!(list(&["1.96", "1.88"]), "Rust 1.96 and 1.88");
+        assert_eq!(
+            list(&["1.100", "1.96", "1.88"]),
+            "Rust 1.100, 1.96 and 1.88"
+        );
     }
 
     fn page<'a>(pages: &'a [Page], path: &str) -> &'a str {
