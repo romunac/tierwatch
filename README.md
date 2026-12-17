@@ -384,7 +384,9 @@ repository it needs a paid plan such as GitHub Pro, and the site is public eithe
 results say about the crates in it that tierwatch checks, for the compiler you are pinned
 on and, if you name them, your targets. Leave out `--toolchain` and it reads the channel
 from `rust-toolchain.toml` (or `rust-toolchain`) next to the lockfile, or else the
-`rust-version` in `Cargo.toml`, and says which it used:
+`rust-version` in `Cargo.toml`, and says which it used. Leave out `--target` and it uses
+the `targets` that `rust-toolchain.toml` lists, if any; otherwise it reports on every
+target tierwatch checks:
 
 ```sh
 cargo install --git https://github.com/romunac/tierwatch --locked tierwatch

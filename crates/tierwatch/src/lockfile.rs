@@ -161,11 +161,16 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
             results.date
         );
     }
-    let reports = report(&results, &packages, &toolchain, &args.targets)?;
-    let targets = if args.targets.is_empty() {
+    let chosen_targets = if args.targets.is_empty() {
+        pinned_targets(&args.lockfile, &results)?
+    } else {
+        args.targets.clone()
+    };
+    let reports = report(&results, &packages, &toolchain, &chosen_targets)?;
+    let targets = if chosen_targets.is_empty() {
         results.targets.len()
     } else {
-        args.targets.len()
+        chosen_targets.len()
     };
     // A failure of another version says nothing certain about the locked
     // one, so only exact matches count.
@@ -173,10 +178,10 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
         .iter()
         .any(|r| r.same_version() && !r.fails_on.is_empty());
     let text = if args.json {
-        let targets: &[String] = if args.targets.is_empty() {
+        let targets: &[String] = if chosen_targets.is_empty() {
             &results.targets
         } else {
-            &args.targets
+            &chosen_targets
         };
         serde_json::to_string_pretty(&JsonReport {
             results_date: &results.date,
@@ -193,6 +198,40 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
         text,
         locked_version_fails,
     })
+}
+
+/// The targets that `rust-toolchain.toml` next to the lockfile lists and
+/// the results checked; empty, meaning every checked target, when it lists
+/// none of them. Notes on stderr which targets it used and which it left out.
+fn pinned_targets(lockfile: &Path, results: &ResultsFile) -> anyhow::Result<Vec<String>> {
+    let dir = lockfile.parent().unwrap_or(Path::new(""));
+    let Some((listed, source)) = project_toolchain::find_targets(dir)? else {
+        return Ok(Vec::new());
+    };
+    let (checked, unchecked): (Vec<String>, Vec<String>) = listed
+        .into_iter()
+        .partition(|t| results.targets.contains(t));
+    if !unchecked.is_empty() {
+        eprintln!(
+            "tierwatch: {} also lists {}, which tierwatch does not check",
+            source.display(),
+            unchecked.join(", ")
+        );
+    }
+    if checked.is_empty() {
+        eprintln!(
+            "tierwatch: none of the targets in {} is checked, so the report covers every \
+             checked target",
+            source.display()
+        );
+    } else {
+        eprintln!(
+            "tierwatch: checking {}, from {}",
+            checked.join(", "),
+            source.display()
+        );
+    }
+    Ok(checked)
 }
 
 /// Seconds in one day.
@@ -243,12 +282,22 @@ fn render(
         found = reports.len(),
         checked = results.crates.len(),
     );
+    if reports.is_empty() {
+        let _ = write!(
+            out,
+            "\n\nTo ask for a crate to be checked, open an issue: {ADD_CRATE_URL}"
+        );
+    }
     for dependency in reports {
         out.push_str("\n\n");
         out.push_str(&dependency_text(dependency, toolchain, targets));
     }
     out
 }
+
+/// The issue form for asking tierwatch to check another crate or target.
+const ADD_CRATE_URL: &str =
+    "https://github.com/romunac/tierwatch/issues/new?template=add-target-or-crate.yml";
 
 fn dependency_text(dependency: &DependencyReport, toolchain: &str, targets: usize) -> String {
     let mut text = format!("{} {}: ", dependency.name, dependency.locked_version);

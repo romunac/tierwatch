@@ -277,3 +277,89 @@ fn without_toolchain_the_project_pin_is_used() {
     assert_eq!(json["toolchain"], "1.88.0");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn without_targets_the_toolchain_file_targets_are_used() {
+    let dir = scratch_dir("lockfile-pinned-targets");
+    let lockfile = dir.join("Cargo.lock");
+    let results_file = dir.join("2026-12-14.json");
+    fs::write(&lockfile, LOCKFILE).unwrap();
+    fs::write(&results_file, serde_json::to_string(&results()).unwrap()).unwrap();
+    fs::write(
+        dir.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.88\"\ntargets = [\"thumbv6m-none-eabi\", \"wasm32-unknown-unknown\"]\n",
+    )
+    .unwrap();
+
+    let output = tierwatch(&[
+        "lockfile",
+        "--lockfile",
+        path(&lockfile),
+        "--results",
+        path(&results_file),
+    ]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("checking thumbv6m-none-eabi, from"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("also lists wasm32-unknown-unknown, which tierwatch does not check"),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.starts_with("Weekly run of 2026-12-14, Rust 1.88, 1 target:"),
+        "{stdout}"
+    );
+
+    // An explicit --target wins over the file.
+    let output = tierwatch(&[
+        "lockfile",
+        "--lockfile",
+        path(&lockfile),
+        "--results",
+        path(&results_file),
+        "--target",
+        "thumbv7em-none-eabihf",
+    ]);
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 target:")
+            && !String::from_utf8_lossy(&output.stderr).contains("wasm32")
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_lockfile_with_no_checked_crate_says_how_to_ask_for_one() {
+    let dir = scratch_dir("lockfile-none-checked");
+    let lockfile = dir.join("Cargo.lock");
+    let results_file = dir.join("2026-12-14.json");
+    fs::write(
+        &lockfile,
+        "version = 4\n\n[[package]]\nname = \"rand\"\nversion = \"0.9.2\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+    )
+    .unwrap();
+    fs::write(&results_file, serde_json::to_string(&results()).unwrap()).unwrap();
+
+    let output = tierwatch(&[
+        "lockfile",
+        "--lockfile",
+        path(&lockfile),
+        "--toolchain",
+        "1.88",
+        "--results",
+        path(&results_file),
+    ]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("0 of the 1 crates.io packages"), "{stdout}");
+    assert!(
+        stdout.contains("issues/new?template=add-target-or-crate.yml"),
+        "{stdout}"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}

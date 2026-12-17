@@ -71,6 +71,42 @@ pub fn find(dir: &Path) -> anyhow::Result<ProjectToolchain> {
     )
 }
 
+/// The targets listed in `rust-toolchain.toml` in `dir`, with the file's
+/// path. `None` when there is no such file or it lists no targets.
+///
+/// # Errors
+///
+/// Fails if the file is there but cannot be read or parsed.
+pub fn find_targets(dir: &Path) -> anyhow::Result<Option<(Vec<String>, PathBuf)>> {
+    let path = dir.join("rust-toolchain.toml");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = read_file(&path)?;
+    let targets = toolchain_file_targets(&text)
+        .with_context(|| format!("{} is not valid", path.display()))?;
+    Ok((!targets.is_empty()).then_some((targets, path)))
+}
+
+/// The `[toolchain] targets` of a `rust-toolchain.toml`; empty when it lists
+/// none.
+fn toolchain_file_targets(text: &str) -> anyhow::Result<Vec<String>> {
+    let value: toml::Table = toml::from_str(text)?;
+    let Some(targets) = value.get("toolchain").and_then(|t| t.get("targets")) else {
+        return Ok(Vec::new());
+    };
+    targets
+        .as_array()
+        .context("[toolchain] targets is not a list")?
+        .iter()
+        .map(|t| {
+            t.as_str()
+                .map(str::to_owned)
+                .context("[toolchain] targets holds something other than a target name")
+        })
+        .collect()
+}
+
 /// "the current directory" for an empty path, else the path.
 fn display_dir(dir: &Path) -> String {
     if dir.as_os_str().is_empty() {
@@ -144,6 +180,22 @@ mod tests {
         );
         assert!(toolchain_file_channel("[toolchain]\nprofile = \"minimal\"\n").is_err());
         assert!(toolchain_file_channel("").is_err());
+    }
+
+    #[test]
+    fn toolchain_files_may_list_targets() {
+        let toml = "[toolchain]\nchannel = \"1.88\"\ntargets = [\"thumbv7em-none-eabihf\", \
+                    \"wasm32-unknown-unknown\"]\n";
+        assert_eq!(
+            toolchain_file_targets(toml).unwrap(),
+            ["thumbv7em-none-eabihf", "wasm32-unknown-unknown"]
+        );
+        assert!(
+            toolchain_file_targets("[toolchain]\nchannel = \"1.88\"\n")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(toolchain_file_targets("[toolchain]\ntargets = \"thumbv6m-none-eabi\"\n").is_err());
     }
 
     #[test]
