@@ -66,6 +66,9 @@ cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc -p tierwatch-core --no-deps
 ```
 
+If your change is one a user of the site or the command-line tool will notice, add a
+line for it under "Unreleased" in `CHANGELOG.md`.
+
 The workspace turns on `clippy::pedantic` and warns on missing docs, and CI treats
 warnings as errors. CI also renders the site from the real results on the `data` branch
 with `.github/scripts/render-site.sh`, the same script the weekly workflow uses, so a

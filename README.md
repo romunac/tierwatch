@@ -532,7 +532,8 @@ rendering again.
 Contributions are welcome, especially reports of wrong results and requests for targets or
 crates. Issues labelled
 [`good first issue`](https://github.com/romunac/tierwatch/labels/good%20first%20issue)
-are small and self-contained. See [CONTRIBUTING.md](CONTRIBUTING.md).
+are small and self-contained. See [CONTRIBUTING.md](CONTRIBUTING.md), and
+[CHANGELOG.md](CHANGELOG.md) for what has changed.
 
 ## License
 

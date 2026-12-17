@@ -11,4 +11,5 @@
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo test --workspace`
+- [ ] If users will notice the change: a line under "Unreleased" in `CHANGELOG.md`
 - [ ] If the published JSON changes: a test pins the new format, and this description says what changed
