@@ -416,6 +416,9 @@ differs:
 tierwatch toolchains --date 2026-12-24 --check
 ```
 
+The weekly run makes the same check and shows a warning on its page in the Actions tab
+when the list is out of date, without stopping the run.
+
 After changing the list, refresh the saved rustc output as `tests/fixtures/README.md`
 describes.
 

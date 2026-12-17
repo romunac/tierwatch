@@ -40,6 +40,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build tierwatch
         run: cargo build --release --locked -p tierwatch
+      - name: Warn when the compiler list is out of date
+        # Rust ships a stable release every six weeks. This flags a run that
+        # still checks the old list, on the run's page, without stopping it.
+        run: |
+          if ! target/release/tierwatch toolchains --check > toolchains.txt; then
+            echo "::warning title=Compiler list out of date::config/toolchains.toml no longer matches the release schedule; see the step summary."
+            cat toolchains.txt
+            {
+              echo '### Compiler list out of date'
+              echo '```text'
+              cat toolchains.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Pin the newest release of every crate
         run: target/release/tierwatch versions --out versions.json
       - name: List the toolchains for the matrix
