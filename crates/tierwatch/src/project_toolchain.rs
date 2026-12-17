@@ -190,10 +190,9 @@ mod tests {
             toolchain_file_targets(toml).unwrap(),
             ["thumbv7em-none-eabihf", "wasm32-unknown-unknown"]
         );
-        assert!(
-            toolchain_file_targets("[toolchain]\nchannel = \"1.88\"\n")
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            toolchain_file_targets("[toolchain]\nchannel = \"1.88\"\n").unwrap(),
+            Vec::<String>::new()
         );
         assert!(toolchain_file_targets("[toolchain]\ntargets = \"thumbv6m-none-eabi\"\n").is_err());
     }
