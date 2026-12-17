@@ -79,11 +79,24 @@ pub enum ReportError {
 impl fmt::Display for ReportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ReportError::UnknownToolchain { asked, checked } => write!(
-                f,
-                "the results do not cover Rust {asked}; they cover {}",
-                checked.join(", ")
-            ),
+            ReportError::UnknownToolchain { asked, checked } => {
+                write!(
+                    f,
+                    "the results do not cover Rust {asked}; they cover {}",
+                    checked.join(", ")
+                )?;
+                match nearest_older(asked, checked) {
+                    Some(Nearest::Older(older)) => write!(
+                        f,
+                        ". Try --toolchain {older}, the newest checked compiler before \
+                         {asked}: a crate that builds on {older} usually builds on {asked} too"
+                    ),
+                    Some(Nearest::OlderThanAll(oldest)) => {
+                        write!(f, ". tierwatch checks no compiler older than {oldest}")
+                    }
+                    None => Ok(()),
+                }
+            }
             ReportError::UnknownTarget { asked, checked } => write!(
                 f,
                 "the results do not cover {asked}; they cover {}",
@@ -183,6 +196,33 @@ fn same_release(checked: &str, asked: &str) -> bool {
     match (checked.parse::<RustVersion>(), asked.parse::<RustVersion>()) {
         (Ok(checked), Ok(asked)) => checked.release() == asked.release(),
         _ => checked == asked,
+    }
+}
+
+/// Which checked toolchain to point to when the one asked for was not
+/// checked.
+#[derive(Debug, PartialEq, Eq)]
+enum Nearest<'a> {
+    /// The newest checked toolchain older than the one asked for.
+    Older(&'a str),
+    /// The one asked for is older than every checked toolchain; this is the
+    /// oldest of them.
+    OlderThanAll(&'a str),
+}
+
+/// `None` when `asked` or no checked toolchain is a Rust version.
+fn nearest_older<'a>(asked: &str, checked: &'a [String]) -> Option<Nearest<'a>> {
+    let asked = asked.parse::<RustVersion>().ok()?.release();
+    let mut versions: Vec<((u32, u32), &str)> = checked
+        .iter()
+        .filter_map(|c| Some((c.parse::<RustVersion>().ok()?.release(), c.as_str())))
+        .collect();
+    versions.sort_unstable();
+    match versions.iter().rev().find(|(release, _)| *release < asked) {
+        Some((_, older)) => Some(Nearest::Older(older)),
+        None => versions
+            .first()
+            .map(|(_, oldest)| Nearest::OlderThanAll(oldest)),
     }
 }
 
@@ -319,7 +359,20 @@ mod tests {
         let error = report(&results(), &[], "1.70", &[]).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "the results do not cover Rust 1.70; they cover 1.100, 1.88"
+            "the results do not cover Rust 1.70; they cover 1.100, 1.88. tierwatch checks no \
+             compiler older than 1.88"
+        );
+        let error = report(&results(), &[], "1.90", &[]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the results do not cover Rust 1.90; they cover 1.100, 1.88. Try --toolchain 1.88, \
+             the newest checked compiler before 1.90: a crate that builds on 1.88 usually \
+             builds on 1.90 too"
+        );
+        let error = report(&results(), &[], "stable", &[]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the results do not cover Rust stable; they cover 1.100, 1.88"
         );
         let error = report(&results(), &[], "1.88", &["avr-none".into()]).unwrap_err();
         assert!(

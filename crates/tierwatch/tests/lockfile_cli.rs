@@ -225,3 +225,23 @@ fn json_output_lists_the_checked_dependencies() {
     );
     assert_eq!(lock_api["release_for_toolchain"]["version"], "0.4.14");
 }
+
+#[test]
+fn a_missing_lockfile_says_how_to_point_at_one() {
+    let dir = scratch_dir("lockfile-missing");
+    let missing = dir.join("Cargo.lock");
+    let output = tierwatch(&[
+        "lockfile",
+        "--toolchain",
+        "1.88",
+        "--lockfile",
+        path(&missing),
+        "--results",
+        path(&dir.join("results.json")),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("does not exist"), "{stderr}");
+    assert!(stderr.contains("--lockfile PATH"), "{stderr}");
+    fs::remove_dir_all(&dir).unwrap();
+}

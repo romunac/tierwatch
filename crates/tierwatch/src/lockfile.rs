@@ -111,6 +111,14 @@ fn from_crates_io(source: Option<&str>) -> bool {
 /// Fails if the lockfile or the results cannot be read, or if the results
 /// do not cover the toolchain or a target.
 pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
+    if !args.lockfile.exists() {
+        anyhow::bail!(
+            "{} does not exist; run tierwatch in your project's directory or pass \
+             --lockfile PATH, and run `cargo generate-lockfile` first if the project has no \
+             lockfile yet",
+            args.lockfile.display()
+        );
+    }
     let lockfile: Lockfile = read_toml(&args.lockfile)?;
     let packages: Vec<LockedPackage> = lockfile
         .package
