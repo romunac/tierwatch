@@ -23,21 +23,35 @@ use clap::{Parser, Subcommand};
 /// that many CLIs use (`EX_USAGE`).
 const EXIT_USAGE: u8 = 64;
 
+/// Examples shown after the top-level help.
+const EXAMPLES: &str = "\
+Examples:
+  Check the crates in your project's Cargo.lock against the newest weekly results:
+    tierwatch lockfile --toolchain 1.88 --target thumbv7em-none-eabihf
+
+  Run one build check yourself:
+    tierwatch probe heapless --target thumbv7em-none-eabihf --toolchain 1.88
+
+Results: https://romunac.github.io/tierwatch/";
+
 /// Track which Rust targets work and which crates still build on older compilers
 #[derive(Debug, Parser)]
-#[command(name = "tierwatch", version)]
+#[command(name = "tierwatch", version, after_help = EXAMPLES)]
 struct Cli {
     #[command(subcommand)]
     step: Step,
 }
 
-/// The pipeline steps.
+/// The subcommands: first the two for checking a project or a crate, then
+/// the pipeline steps in the order the weekly run takes them.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 enum Step {
-    /// Write targets.json from rustc's target metadata
-    Targets(targets::TargetsArgs),
+    /// Show what the weekly results say about the crates in a Cargo.lock
+    Lockfile(lockfile::LockfileArgs),
     /// Run one cargo check of one crate for one target and toolchain
     Probe(probe::ProbeArgs),
+    /// Write targets.json from rustc's target metadata
+    Targets(targets::TargetsArgs),
     /// Pin the crate versions that a weekly run checks
     Versions(versions::VersionsArgs),
     /// Check every pinned crate on one toolchain for many targets
@@ -46,8 +60,6 @@ enum Step {
     Merge(merge::MergeArgs),
     /// Render the static site from one results file and the target catalog
     Site(site::SiteArgs),
-    /// Show what the weekly results say about the crates in a Cargo.lock
-    Lockfile(lockfile::LockfileArgs),
     /// Check that toolchains.toml lists the stable toolchains due today
     Toolchains(toolchains::ToolchainsArgs),
 }
@@ -143,6 +155,20 @@ mod tests {
     fn command_definition_is_consistent() {
         // clap's own checks for clashing names, flags and defaults.
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn help_lists_the_project_check_first_and_gives_examples() {
+        let help = Cli::command().render_help().to_string();
+        let commands = help.find("Commands:").unwrap();
+        assert!(
+            help[commands..]
+                .trim_start_matches("Commands:")
+                .trim_start()
+                .starts_with("lockfile")
+        );
+        assert!(help.contains("Examples:\n"));
+        assert!(help.contains("tierwatch lockfile --toolchain 1.88"));
     }
 
     #[test]
