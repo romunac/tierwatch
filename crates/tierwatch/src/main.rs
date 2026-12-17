@@ -10,6 +10,7 @@ mod lockfile;
 mod matrix;
 mod merge;
 mod probe;
+mod project_toolchain;
 mod site;
 mod targets;
 mod toolchains;

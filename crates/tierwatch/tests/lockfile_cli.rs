@@ -245,3 +245,35 @@ fn a_missing_lockfile_says_how_to_point_at_one() {
     assert!(stderr.contains("--lockfile PATH"), "{stderr}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn without_toolchain_the_project_pin_is_used() {
+    let dir = scratch_dir("lockfile-pinned");
+    let lockfile = dir.join("Cargo.lock");
+    let results_file = dir.join("2026-12-14.json");
+    fs::write(&lockfile, LOCKFILE).unwrap();
+    fs::write(&results_file, serde_json::to_string(&results()).unwrap()).unwrap();
+    fs::write(
+        dir.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.88.0\"\n",
+    )
+    .unwrap();
+
+    let output = tierwatch(&[
+        "lockfile",
+        "--lockfile",
+        path(&lockfile),
+        "--results",
+        path(&results_file),
+        "--json",
+    ]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("checking Rust 1.88.0, from") && stderr.contains("rust-toolchain.toml"),
+        "{stderr}"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["toolchain"], "1.88.0");
+    fs::remove_dir_all(&dir).unwrap();
+}

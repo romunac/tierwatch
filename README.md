@@ -34,9 +34,11 @@ tierwatch lockfile --toolchain 1.88 --target thumbv7em-none-eabihf
 
 It reads the newest weekly results from the site and says, for each crate in your
 `Cargo.lock` that tierwatch checks, whether it builds on your compiler and targets and
-which release to try if it does not. `--toolchain` must be one of the compilers the
-weekly run checks; the [front page](https://romunac.github.io/tierwatch/#toolchains)
-lists them.
+which release to try if it does not. Without `--toolchain`, it uses the channel in your
+`rust-toolchain.toml`, or else the `rust-version` in your `Cargo.toml`. The compiler must
+be one of those the weekly run checks; the
+[front page](https://romunac.github.io/tierwatch/#toolchains) lists them, and tierwatch
+names the nearest one if yours is not among them.
 
 To stop a CI job when a locked crate is known to fail, add `--deny-failures`. In GitHub
 Actions:
@@ -380,7 +382,9 @@ repository it needs a paid plan such as GitHub Pro, and the site is public eithe
 
 `tierwatch lockfile` reads your project's `Cargo.lock` and says what the newest weekly
 results say about the crates in it that tierwatch checks, for the compiler you are pinned
-on and, if you name them, your targets:
+on and, if you name them, your targets. Leave out `--toolchain` and it reads the channel
+from `rust-toolchain.toml` (or `rust-toolchain`) next to the lockfile, or else the
+`rust-version` in `Cargo.toml`, and says which it used:
 
 ```sh
 cargo install --git https://github.com/romunac/tierwatch --locked tierwatch

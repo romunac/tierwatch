@@ -2,7 +2,7 @@
 //! project's `Cargo.lock`, for one compiler and the project's targets.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use tierwatch_core::timestamp::days_from_iso_date;
 
 use crate::files::{read_file, read_json, read_toml};
 use crate::probe::{WorkDir, curl_get, unix_now};
+use crate::project_toolchain;
 
 /// Where the published site keeps the newest results file.
 pub const LATEST_RESULTS_URL: &str = "https://romunac.github.io/tierwatch/data/latest.json";
@@ -24,9 +25,10 @@ pub struct LockfileArgs {
     pub lockfile: PathBuf,
 
     /// The compiler the project is pinned on, such as 1.88; it must be one
-    /// the results checked
+    /// the results checked [default: the channel in rust-toolchain.toml
+    /// next to the lockfile, or else the rust-version in its Cargo.toml]
     #[arg(long, value_name = "VERSION")]
-    pub toolchain: String,
+    pub toolchain: Option<String>,
 
     /// A target the project builds for; repeat for more [default: every
     /// target the results checked]
@@ -120,6 +122,19 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
         );
     }
     let lockfile: Lockfile = read_toml(&args.lockfile)?;
+    let toolchain = if let Some(toolchain) = &args.toolchain {
+        toolchain.clone()
+    } else {
+        let dir = args.lockfile.parent().unwrap_or(Path::new(""));
+        let found = project_toolchain::find(dir)?;
+        // On stderr, so that --json output stays valid JSON.
+        eprintln!(
+            "tierwatch: checking Rust {}, from {}",
+            found.version,
+            found.source.display()
+        );
+        found.version
+    };
     let packages: Vec<LockedPackage> = lockfile
         .package
         .into_iter()
@@ -146,7 +161,7 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
             results.date
         );
     }
-    let reports = report(&results, &packages, &args.toolchain, &args.targets)?;
+    let reports = report(&results, &packages, &toolchain, &args.targets)?;
     let targets = if args.targets.is_empty() {
         results.targets.len()
     } else {
@@ -165,14 +180,14 @@ pub fn run(args: &LockfileArgs) -> anyhow::Result<LockfileReport> {
         };
         serde_json::to_string_pretty(&JsonReport {
             results_date: &results.date,
-            toolchain: &args.toolchain,
+            toolchain: &toolchain,
             targets,
             crates_io_packages: packages.len(),
             dependencies: &reports,
         })
         .context("writing the report as JSON")?
     } else {
-        render(&results, &reports, packages.len(), &args.toolchain, targets)
+        render(&results, &reports, packages.len(), &toolchain, targets)
     };
     Ok(LockfileReport {
         text,
