@@ -631,7 +631,7 @@ fn layout(title: &str, description: &str, root: &str, results: &ResultsFile, bod
 <header class="site">
 <p class="name"><a href="{root}index.html">tierwatch</a></p>
 <p class="tagline">Rust target support and old-compiler builds, checked weekly</p>
-<nav aria-label="Site"><a href="{root}index.html#targets">Targets</a> <a href="{root}index.html#toolchains">Compilers</a> <a href="{root}{CRATES_PAGE_PATH}">Crates</a> <a href="{root}{HISTORY_PAGE_PATH}">History</a></nav>
+<nav aria-label="Site"><a href="{root}index.html#targets">Targets</a> <a href="{root}index.html#toolchains">Compilers</a> <a href="{root}{CRATES_PAGE_PATH}">Crates</a> <a href="{root}{HISTORY_PAGE_PATH}">History</a> <a href="{root}index.html#check">Check your project</a></nav>
 </header>
 <main id="main">
 {body}
@@ -822,6 +822,7 @@ fn render_index(
     );
 
     body.push_str(&toolchains_html(results, lookup)?);
+    body.push_str(&check_project_html());
     body.push_str(&legend_html());
     body.push_str(
         "<h2 id=\"scope\">Not covered in version 1</h2>\n<ul>\n\
@@ -887,6 +888,24 @@ fn age_at_run(results: &ResultsFile, toolchain: &str) -> Option<String> {
 
 /// The front page's list of toolchains, each with how many crates build on
 /// every build target and a link to its page.
+/// The front page's section on checking a project's own `Cargo.lock`.
+fn check_project_html() -> String {
+    format!(
+        "<h2 id=\"check\">Check your own project</h2>\n\
+         <p><code>tierwatch lockfile</code> reads your project’s <code>Cargo.lock</code> and says, \
+         for each crate in it that tierwatch checks, whether it builds on your compiler and \
+         targets, and which release to try if it does not. Run it in your project’s \
+         directory:</p>\n\
+         <pre><code>cargo install --git {REPOSITORY_URL} --locked tierwatch\n\
+         tierwatch lockfile --target thumbv7em-none-eabihf</code></pre>\n\
+         <p>It takes the compiler from your <code>rust-toolchain.toml</code>, or else the \
+         <code>rust-version</code> in your <code>Cargo.toml</code>; <code>--toolchain 1.88</code> \
+         names one yourself. With <code>--deny-failures</code> it fails a CI job when a crate at \
+         your locked version fails. More in the \
+         <a href=\"{REPOSITORY_URL}#quick-start-check-your-own-project\">README</a>.</p>\n"
+    )
+}
+
 fn toolchains_html(results: &ResultsFile, lookup: &Lookup<'_>) -> Result<String, SiteError> {
     let mut out = String::from(
         "<h2 id=\"toolchains\">Pinned on an older compiler?</h2>\n\
@@ -2163,6 +2182,21 @@ mod tests {
                 page.path
             );
         }
+    }
+
+    #[test]
+    fn the_front_page_explains_how_to_check_a_project() {
+        let pages = render(&results(), None, &catalog()).unwrap();
+        let index = page(&pages, "index.html");
+        assert!(index.contains("<h2 id=\"check\">Check your own project</h2>"));
+        assert!(index.contains(
+            "<pre><code>cargo install --git https://github.com/romunac/tierwatch --locked \
+             tierwatch\ntierwatch lockfile --target thumbv7em-none-eabihf</code></pre>"
+        ));
+        assert!(
+            page(&pages, "crates/bytes.html")
+                .contains("<a href=\"../index.html#check\">Check your project</a>")
+        );
     }
 
     #[test]
