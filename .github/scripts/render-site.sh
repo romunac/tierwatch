@@ -6,8 +6,8 @@
 # Usage: render-site.sh TIERWATCH RESULTS_DIR TARGETS_JSON OUT_DIR
 #
 # GITHUB_REPOSITORY and GITHUB_REPOSITORY_OWNER (set by GitHub Actions) give
-# the Pages address for sitemap.xml; GITHUB_STEP_SUMMARY, when set, gets a
-# Markdown summary of the run.
+# the Pages address for sitemap.xml; without them no sitemap is written.
+# GITHUB_STEP_SUMMARY, when set, gets a Markdown summary of the run.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
@@ -19,14 +19,15 @@ results=$2
 targets=$3
 out=$4
 
-# https://<owner in lower case>.github.io/<repository>/
-owner="${GITHUB_REPOSITORY_OWNER:?}"
-owner="${owner,,}"
-repository="${GITHUB_REPOSITORY:?}"
-repository="${repository#*/}"
-
-args=(site --results "$results" --targets "$targets" --out "$out"
-  --base-url "https://${owner}.github.io/${repository}/")
+args=(site --results "$results" --targets "$targets" --out "$out")
+# On GitHub Actions the site is served at
+# https://<owner in lower case>.github.io/<repository>/, which sitemap.xml
+# needs. Run locally, without those variables, the site has no sitemap.
+if [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_REPOSITORY_OWNER:-}" ]; then
+  owner="${GITHUB_REPOSITORY_OWNER,,}"
+  repository="${GITHUB_REPOSITORY#*/}"
+  args+=(--base-url "https://${owner}.github.io/${repository}/")
+fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   args+=(--step-summary "$GITHUB_STEP_SUMMARY")
 fi

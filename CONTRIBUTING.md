@@ -31,13 +31,22 @@ no extra toolchains:
 ```sh
 git fetch origin data
 mkdir -p results
-git archive origin/data results | tar -x
-cargo run -p tierwatch -- targets --from tests/fixtures/rustc --out targets.json
-cargo run -p tierwatch -- site --results results --targets targets.json --out site
+git archive FETCH_HEAD results | tar -x
+cargo build -p tierwatch
+target/debug/tierwatch targets --from tests/fixtures/rustc --out targets.json
+bash .github/scripts/render-site.sh target/debug/tierwatch results targets.json site
 ```
 
-Remove `site/` before rendering again; `site` refuses an output directory that already
-holds files.
+That is the script the weekly run uses, so what you see is what gets published, apart
+from `sitemap.xml`, which needs the GitHub Actions variables. Open `site/index.html` in
+a browser. Remove `site/` before rendering again; `site` refuses an output directory
+that already holds files.
+
+To check the pages are well formed, as CI does:
+
+```sh
+TIERWATCH_SITE="$PWD/site" cargo test -p tierwatch --test site_check -- --ignored
+```
 
 ## Finding something to work on
 
