@@ -1,0 +1,12 @@
+# Keeps the SHA-pinned actions in .github/workflows up to date. Dependabot
+# reads the version comment after each SHA and proposes the newer release.
+# dtolnay/rust-toolchain has no releases; move its SHA forward by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

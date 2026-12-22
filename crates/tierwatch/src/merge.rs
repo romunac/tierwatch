@@ -60,7 +60,7 @@ fn parse_date(text: &str) -> Result<String, String> {
 pub fn run(args: &MergeArgs) -> anyhow::Result<String> {
     let spec = load_spec(&args.config, &args.versions)?;
     let versions_picked_at = read_json::<VersionsFile>(&args.versions)?.picked_at;
-    let jobs = read_jobs(&args.jobs)?;
+    let jobs = read_jobs(&args.jobs, &spec.toolchains)?;
     let date = match &args.date {
         Some(date) => date.clone(),
         None => utc_date(unix_now()?),
@@ -110,9 +110,20 @@ fn load_spec(config: &Path, versions: &Path) -> anyhow::Result<MatrixSpec> {
     })
 }
 
+/// Largest job file accepted. A full job is a few megabytes; the limit keeps
+/// a runaway or tampered file from exhausting memory in the job that holds
+/// write access.
+const MAX_JOB_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Every `.json` file in the directory, in name order so the merge does not
 /// depend on how the file system lists them.
-fn read_jobs(dir: &Path) -> anyhow::Result<Vec<JobFile>> {
+///
+/// Job files come from jobs that compile third-party crates, so they are
+/// treated as untrusted: each must be named `job-<toolchain>.json` for a
+/// toolchain of this run, and hold results for that toolchain only. A job
+/// can then only report on its own toolchain, and an unexpected file stops
+/// the merge instead of slipping into the results.
+fn read_jobs(dir: &Path, toolchains: &[String]) -> anyhow::Result<Vec<JobFile>> {
     let mut paths = fs::read_dir(dir)
         .with_context(|| format!("could not read {}", dir.display()))?
         .map(|entry| entry.map(|e| e.path()))
@@ -123,7 +134,19 @@ fn read_jobs(dir: &Path) -> anyhow::Result<Vec<JobFile>> {
 
     let mut jobs = Vec::with_capacity(paths.len());
     for path in paths {
+        let toolchain = job_file_toolchain(&path, toolchains)?;
+        let size = fs::metadata(&path)
+            .with_context(|| format!("could not read {}", path.display()))?
+            .len();
+        if size > MAX_JOB_FILE_BYTES {
+            bail!(
+                "{} is {size} bytes, more than the {MAX_JOB_FILE_BYTES} a job file may be",
+                path.display()
+            );
+        }
         let job: JobFile = read_json(&path)?;
+        check_job_toolchain(&job, toolchain)
+            .with_context(|| format!("{} is not a valid job file", path.display()))?;
         if job.finished_at.is_none() {
             eprintln!(
                 "tierwatch: warning: {} is from a job that did not finish; \
@@ -136,6 +159,43 @@ fn read_jobs(dir: &Path) -> anyhow::Result<Vec<JobFile>> {
     Ok(jobs)
 }
 
+/// The toolchain a job file's name says it holds: `job-<toolchain>.json`,
+/// where the toolchain is one of this run's.
+fn job_file_toolchain<'a>(path: &Path, toolchains: &'a [String]) -> anyhow::Result<&'a str> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    name.strip_prefix("job-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .and_then(|wanted| toolchains.iter().find(|t| t.as_str() == wanted))
+        .map(String::as_str)
+        .with_context(|| {
+            format!(
+                "{} is not a job file of this run; expected job-<toolchain>.json \
+                 for one of: {}",
+                path.display(),
+                toolchains.join(", ")
+            )
+        })
+}
+
+/// Fails unless the job and every one of its results are for `toolchain`.
+fn check_job_toolchain(job: &JobFile, toolchain: &str) -> anyhow::Result<()> {
+    if job.toolchain != toolchain {
+        bail!("it says it is for Rust {}, not {toolchain}", job.toolchain);
+    }
+    if let Some(result) = job.results.iter().find(|r| r.toolchain != toolchain) {
+        bail!(
+            "it holds a result for Rust {} ({} on {}), not {toolchain}",
+            result.toolchain,
+            result.crate_name,
+            result.target
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +205,23 @@ mod tests {
         assert_eq!(parse_date("2026-12-11").unwrap(), "2026-12-11");
         for bad in ["2026-02-30", "11/12/2026", "2026-12-11T00:00:00Z", ""] {
             assert!(parse_date(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn job_files_are_named_for_a_toolchain_of_the_run() {
+        let toolchains = vec!["1.100".to_owned(), "1.88".to_owned()];
+        let toolchain = |name: &str| job_file_toolchain(Path::new(name), &toolchains);
+        assert_eq!(toolchain("jobs/job-1.88.json").unwrap(), "1.88");
+        assert_eq!(toolchain("job-1.100.json").unwrap(), "1.100");
+        for bad in [
+            "job-1.92.json",
+            "job-.json",
+            "1.88.json",
+            "job-1.88.json.json",
+            "evil.json",
+        ] {
+            assert!(toolchain(bad).is_err(), "{bad}");
         }
     }
 }
